@@ -1,0 +1,7 @@
+scope,model,is_synthetic,n_hours,mae_mw,rmse_mw,bias_mw,wape_pct
+all_hours,naive_24h,1,1311,0.5,0.68,-0.007,4.38
+all_hours,seasonal_naive_168h,1,1311,0.386,0.529,-0.052,3.38
+all_hours,profile_mean,1,1311,0.994,1.236,0.985,8.7
+evening_peak,naive_24h,1,275,0.609,0.792,-0.007,3.52
+evening_peak,seasonal_naive_168h,1,275,0.463,0.601,-0.084,2.68
+evening_peak,profile_mean,1,275,1.314,1.449,1.312,7.61

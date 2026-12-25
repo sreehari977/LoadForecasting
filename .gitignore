@@ -1,0 +1,17 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local secrets and config overrides
+.env
+.streamlit/secrets.toml
+
+# Keep raw KSEB CSVs private/local (read-only)
+data/raw/*
+!data/raw/.gitkeep
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db

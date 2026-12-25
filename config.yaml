@@ -1,0 +1,102 @@
+# LoadForecaster configuration
+# NOTE: All values below are PLACEHOLDER parameters for synthetic testing
+# until real KSEB substation CSVs arrive.
+
+paths:
+  raw_data_dir: "data/raw"
+  synthetic_substation_csv: "data/processed/synthetic_substation.csv"
+  baseline_predictions_csv: "data/processed/baseline_predictions.csv"
+  baseline_metrics_csv: "data/processed/baseline_metrics.csv"
+  forecast_predictions_csv: "data/processed/forecast_predictions.csv"
+  forecast_metrics_csv: "data/processed/forecast_metrics.csv"
+  dispatch_plan_csv: "data/processed/dispatch_plan.csv"
+  feeder_schedule_csv: "data/processed/feeder_schedule.csv"
+  feeder_fairness_csv: "data/processed/feeder_fairness_summary.csv"
+
+forecasting:
+  # Chronological split fractions (must sum to 1.0); shared with Step 3.
+  train_fraction: 0.70
+  val_fraction: 0.15
+  test_fraction: 0.15
+  daily_lag_hours: 24
+  weekly_lag_hours: 168
+  # Step 3 LightGBM quantile settings (day-ahead horizon = 24h)
+  horizon_hours: 24
+  quantiles: [0.10, 0.50, 0.90]
+  target_coverage: 0.80 # q10 to q90 interval target (90% - 10% = 80%)
+  lgbm:
+    n_estimators: 300
+    learning_rate: 0.05
+    num_leaves: 31
+    min_child_samples: 20
+    random_state: 42
+
+peak_hours:
+  # Hour 18 starts at 6:00 pm; hour 22 covers 10:00-11:00 pm.
+  start: 18
+  end: 22
+
+grid:
+  # PLACEHOLDER: Substation supply limit shared by the 5 feeders (MW)
+  supply_limit_mw: 18.0
+  # PLACEHOLDER: Max short-term power purchase per hour (MW)
+  max_purchase_mw: 2.0
+  # PLACEHOLDER: Usable battery storage capacity (MWh)
+  battery_capacity_mwh: 8.0
+  # PLACEHOLDER: Max battery charge or discharge power (MW)
+  battery_max_power_mw: 4.0
+  # PLACEHOLDER: One-way charge/discharge efficiency (0 to 1)
+  battery_efficiency: 0.90
+  # PLACEHOLDER: Starting battery energy level (MWh)
+  initial_soc_mwh: 4.0
+
+costs:
+  # PLACEHOLDER: Rough relative unit costs per MWh (INR/MWh)
+  # Order encourages: battery -> power purchase -> load shedding
+  battery_per_mwh: 500
+  purchase_per_mwh: 8000
+  shedding_per_mwh: 50000
+
+dispatch:
+  # Use calibrated upper quantile (q90_cal) as conservative planning demand.
+  demand_col: "q90_cal"
+  # Ignore tiny floating-point dust smaller than this threshold (MW).
+  cut_threshold_mw: 0.001
+
+synthetic_data:
+  random_seed: 42
+  start_date: "2025-01-01"
+  hours: 8760 # 365 days * 24 hours
+  outage_events: 6
+  outage_min_hours: 1
+  outage_max_hours: 3
+  # Kerala-like temperature model (Celsius)
+  temp_mean_c: 28.5
+  temp_seasonal_amp_c: 3.0
+  temp_daily_amp_c: 3.5
+  temp_comfort_threshold_c: 27.0
+  cooling_sensitivity_per_c: 0.035 # +3.5% load per C above comfort threshold
+  summer_peak_month: 4 # April peak heat in Kerala
+  # Rooftop solar settings (share of feeder base_mw at peak midday sun)
+  solar_peak_share: 0.30
+  solar_start_hour: 6
+  solar_end_hour: 18
+  # Random hourly noise scale (std dev as a fraction of load)
+  noise_std: 0.04
+  # Five example feeders (1 critical)
+  feeders:
+    - id: "F1_Hospital"
+      is_critical: true
+      base_mw: 2.2
+    - id: "F2_Residential_North"
+      is_critical: false
+      base_mw: 2.8
+    - id: "F3_Residential_South"
+      is_critical: false
+      base_mw: 2.6
+    - id: "F4_Commercial"
+      is_critical: false
+      base_mw: 2.4
+    - id: "F5_Agri_Mix"
+      is_critical: false
+      base_mw: 1.8

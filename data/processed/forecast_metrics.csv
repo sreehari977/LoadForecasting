@@ -1,0 +1,3 @@
+scope,model,is_synthetic,n_hours,mae_mw,rmse_mw,bias_mw,wape_pct,pinball_q10,pinball_q50,pinball_q90,raw_cov_pct,cal_cov_pct,raw_width_mw,cal_width_mw
+all_hours,lightgbm_quantile,1,1310,0.296,0.402,-0.015,2.6,0.069,0.148,0.066,73.44,78.85,0.833,0.926
+evening_peak,lightgbm_quantile,1,275,0.358,0.456,-0.113,2.07,0.088,0.179,0.085,66.91,71.64,0.977,1.07
