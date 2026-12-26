@@ -35,6 +35,7 @@ paths:
   substation_audit_csv: "data/processed/substation/substation_data_audit.csv"
   substation_plan_daily_csv: "data/processed/substation/substation_plan_daily.csv"
   substation_plan_comparison_csv: "data/processed/substation/substation_plan_comparison.csv"
+  shift_handover_log_csv: "data/processed/substation/shift_handover_log.csv"
 
 statewide:
   # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)
@@ -91,6 +92,25 @@ substation_overload:
     F3_Residential_South: 4.5
     F4_Commercial: 4.2
     F5_Agri_Mix: 3.2
+  # Simplified operator-assist parameters (PLACEHOLDERS until KSEB ratings/SCADA arrive)
+  electrical:
+    params_assumed: 1
+    assumed_power_factor: 0.92 # Used to estimate MVA = MW / PF when MVAR isn't metered
+    nominal_voltage_kv: 11.0
+    max_voltage_drop_pct_at_full_load: 6.0 # Illustrative feeder-end drop proxy at 100% load
+    ref_ambient_c: 30.0 # Nameplate thermal rating reference temperature (C)
+    derate_per_c_above_ref: 0.015 # -1.5% safe limit per C above ref
+    boost_per_c_below_ref: 0.008 # +0.8% safe limit per C below ref
+    oil_temp_rise_full_load_c: 45.0 # Illustrative top-oil rise above ambient at 100% load
+    oil_temp_warn_c: 75.0
+    oil_temp_crit_c: 85.0
+  # Adjacent feeder tie-switch compatibility for safe transfer checks
+  feeder_adjacency:
+    F1_Hospital: ["F2_Residential_North", "F4_Commercial"]
+    F2_Residential_North: ["F1_Hospital", "F3_Residential_South"]
+    F3_Residential_South: ["F2_Residential_North", "F5_Agri_Mix"]
+    F4_Commercial: ["F1_Hospital", "F5_Agri_Mix"]
+    F5_Agri_Mix: ["F3_Residential_South", "F4_Commercial"]
 
 forecasting:
   # Chronological split fractions (must sum to 1.0); shared with Step 3.
