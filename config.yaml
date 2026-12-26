@@ -29,6 +29,10 @@ paths:
   substation_feeder_preds_csv: "data/processed/substation/feeder_forecast_predictions.csv"
   substation_feeder_metrics_csv: "data/processed/substation/feeder_forecast_metrics.csv"
   substation_overload_warnings_csv: "data/processed/substation/feeder_overload_warnings.csv"
+  raw_substation_dir: "data/raw/substation"
+  raw_feeder_ratings_csv: "data/raw/substation/feeder_ratings.csv"
+  substation_hourly_csv: "data/processed/substation/substation_hourly.csv"
+  substation_audit_csv: "data/processed/substation/substation_data_audit.csv"
 
 statewide:
   # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)
@@ -77,6 +81,8 @@ substation_overload:
   warning_threshold_ratio: 0.90 # Flag WARNING when P90 >= 90% of safe limit
   critical_threshold_ratio: 1.00 # Flag OVERLOAD when P90 >= 100% of safe limit
   recent_avg_window_days: 14
+  default_input_unit: "MW" # Use "kW" for raw KSEB CSVs measured in kilowatts
+  min_recommended_days: 180 # Warn consultants if real feeder history < 6 months
   safe_limits_mw:
     F1_Hospital: 3.8
     F2_Residential_North: 4.8

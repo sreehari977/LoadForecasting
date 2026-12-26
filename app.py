@@ -20,6 +20,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from statewide_plan import STRATEGIES, evaluate_strategy  # noqa: E402
+from feeder_forecast import classify_overload, compute_engineering_margins  # noqa: E402
 
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 
@@ -48,6 +49,8 @@ def load_all_data(paths: dict) -> dict[str, pd.DataFrame]:
         "feeder_metrics": pd.read_csv(PROJECT_ROOT / paths["substation_feeder_metrics_csv"]),
         "feeder_warnings": pd.read_csv(PROJECT_ROOT / paths["substation_overload_warnings_csv"]),
     }
+    audit_path = PROJECT_ROOT / paths["substation_audit_csv"]
+    data["feeder_audit"] = pd.read_csv(audit_path) if audit_path.exists() else pd.DataFrame()
     return data
 
 
@@ -491,35 +494,113 @@ elif section == "Context: hydro & NLDC (REAL)":
             )
 
 else:
-    st.warning(
-        "All feeder-level numbers and safe limits below are **SIMULATED (`is_synthetic = 1`, `params_assumed = 1`)** "
-        "and kept strictly separate from statewide Kerala MW until real KSEB substation CSVs and written permission arrive. "
-        "Fair weekly feeder cut scheduling (`src/schedule.py`) is archived / left for later per `PLAN.md`.",
-        title="SIMULATED substation feeder prototype",
-        icon=":material/science:",
-    )
+    is_sub_syn = int(data["feeder_preds"]["is_synthetic"].max()) == 1
+    is_rat_assumed = int(data["feeder_preds"]["params_assumed"].max()) == 1
+    if is_sub_syn or is_rat_assumed:
+        load_tag = "SIMULATED" if is_sub_syn else "REAL"
+        rat_tag = "PLACEHOLDER" if is_rat_assumed else "REAL"
+        st.warning(
+            f"Feeder loads: **{load_tag}** (`is_synthetic = {int(is_sub_syn)}`) | "
+            f"Safe limits: **{rat_tag}** (`params_assumed = {int(is_rat_assumed)}`). "
+            "Drop real KSEB CSVs into `data/raw/substation/` (plus optional `feeder_ratings.csv`) "
+            "and run `src/ingest_substation.py` → `src/feeder_forecast.py` to switch automatically to REAL. "
+            "Kept strictly separate from statewide Kerala MW.",
+            title=f"{load_tag} substation feeder consultancy console",
+            icon=":material/science:",
+        )
+    else:
+        st.success(
+            "Real KSEB substation feeder logs (`is_synthetic = 0`) and real feeder ratings (`params_assumed = 0`). "
+            "Kept strictly separate from statewide Kerala MW.",
+            title="REAL substation feeder consultancy console",
+            icon=":material/verified:",
+        )
 
     feeders = sorted(data["feeder_preds"]["feeder_id"].unique().tolist())
-    selected_feeder = st.segmented_control(
-        "Select feeder",
-        options=feeders,
-        default=feeders[0],
-        required=True,
-        key="selected_feeder",
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        selected_feeder = st.segmented_control(
+            "Select feeder",
+            options=feeders,
+            default=feeders[0],
+            required=True,
+            key="selected_feeder",
+        )
+        warn_pct = st.slider(
+            "Warning threshold (% of safe limit)",
+            min_value=70,
+            max_value=98,
+            value=int(float(config["substation_overload"]["warning_threshold_ratio"]) * 100),
+            step=1,
+            key="feeder_warn_pct",
+        )
+
+    f_raw = data["feeder_preds"][data["feeder_preds"]["feeder_id"] == selected_feeder].copy()
+    default_lim = float(f_raw["safe_limit_mw"].iloc[0])
+    crit_label = " (critical feeder)" if int(f_raw["is_critical"].max()) == 1 else ""
+
+    safe_lim = st.slider(
+        f"What-if safe limit for {selected_feeder} (MW)",
+        min_value=round(max(0.5, default_lim * 0.5), 1),
+        max_value=round(default_lim * 1.5, 1),
+        value=default_lim,
+        step=0.1,
+        key=f"safe_lim_{selected_feeder}",
+        help="Model transformer/feeder thermal derating or N-1 contingency limits live.",
     )
-    f_df = data["feeder_preds"][data["feeder_preds"]["feeder_id"] == selected_feeder].copy()
-    safe_lim = float(f_df["safe_limit_mw"].iloc[0])
-    crit_label = " (critical feeder)" if int(f_df["is_critical"].max()) == 1 else ""
+
+    # Recompute margins and overload warnings live against the engineer's chosen safe limit & threshold.
+    warn_ratio = warn_pct / 100.0
+    crit_ratio = float(config["substation_overload"]["critical_threshold_ratio"])
+    live_margins = [compute_engineering_margins(float(v), safe_lim, warn_ratio) for v in f_raw["p90_cal"]]
+    f_df = f_raw.copy()
+    f_df["safe_limit_mw"] = safe_lim
+    f_df["utilization_p90_pct"] = (100.0 * f_df["p90_cal"] / safe_lim).round(1)
+    f_df["headroom_p90_mw"] = [m[0] for m in live_margins]
+    f_df["recommended_transfer_mw"] = [m[1] for m in live_margins]
+    f_df["warning_level"] = [
+        classify_overload(float(v), safe_lim, warn_ratio, crit_ratio) for v in f_df["p90_cal"]
+    ]
+
+    warn_days = int((f_df["warning_level"] == "WARNING").sum())
+    ov_days = int((f_df["warning_level"] == "OVERLOAD").sum())
+    with st.container(horizontal=True):
+        st.metric("Max P90 peak", f"{f_df['p90_cal'].max():.2f} MW", delta=f"Limit {safe_lim:.1f} MW", delta_color="off", border=True)
+        st.metric("Min P90 headroom", f"{f_df['headroom_p90_mw'].min():+.2f} MW", delta="Negative = overload", delta_color="off", border=True)
+        st.metric("Warning / overload days", f"{warn_days} / {ov_days}", delta=f"Warn ≥ {warn_pct}%", delta_color="off", border=True)
+        st.metric("Peak transfer needed", f"{f_df['recommended_transfer_mw'].max():.2f} MW", delta="To stay under warn %", delta_color="off", border=True)
 
     with st.card(
         f"{selected_feeder}{crit_label} — evening peak vs safe limit",
         icon=":material/warning:",
-        caption=f"Placeholder safe limit: {safe_lim:.1f} MW | WARNING ≥ 90%, OVERLOAD ≥ 100% of safe limit",
-    ):
+        caption=f"Active limit: {safe_lim:.1f} MW ({f_df['rating_source'].iloc[0]}) | WARNING ≥ {warn_pct}%, OVERLOAD ≥ 100%",
+    ) as fcard:
+        brief_cols = [
+            "date",
+            "feeder_id",
+            "is_critical",
+            "evening_peak_mw",
+            "p10_cal",
+            "p50",
+            "p90_cal",
+            "safe_limit_mw",
+            "utilization_p90_pct",
+            "headroom_p90_mw",
+            "recommended_transfer_mw",
+            "warning_level",
+            "is_synthetic",
+            "params_assumed",
+        ]
+        fcard.header_extras.download_button(
+            "Download brief CSV",
+            data=f_df[brief_cols].to_csv(index=False).encode("utf-8"),
+            file_name=f"{selected_feeder}_overload_brief.csv",
+            mime="text/csv",
+            icon=":material/download:",
+        )
         st.echarts_chart(
             build_feeder_chart_option(f_df, safe_lim),
             height=360,
-            alt=f"Simulated evening peak forecast with P10 to P90 range for {selected_feeder} relative to placeholder {safe_lim:.1f} MW safe limit",
+            alt=f"Evening peak forecast with P10 to P90 range for {selected_feeder} relative to {safe_lim:.1f} MW safe limit",
         )
 
     col_fm, col_fw = st.columns(2)
@@ -542,28 +623,38 @@ else:
                 "is_synthetic": None,
                 "params_assumed": None,
             },
-            alt="Simulated per-feeder evening peak forecast accuracy and warning counts",
+            alt="Per-feeder evening peak forecast accuracy and warning counts",
         )
 
-    with col_fw.card("Top overload warning days (P90)", icon=":material/notifications_active:"):
-        st.dataframe(
-            data["feeder_warnings"].head(50),
-            hide_index=True,
-            column_config={
-                "date": st.column_config.TextColumn("Date"),
-                "feeder_id": st.column_config.TextColumn("Feeder"),
-                "warning_level": st.column_config.TextColumn("Level"),
-                "p90_cal": st.column_config.NumberColumn("P90 (MW)", format="%.2f"),
-                "safe_limit_mw": st.column_config.NumberColumn("Limit (MW)", format="%.1f"),
-                "utilization_p90_pct": st.column_config.NumberColumn("P90 / limit (%)", format="%.1f%%"),
-                "is_critical": None,
-                "evening_peak_mw": None,
-                "same_day_last_week_mw": None,
-                "p10_cal": None,
-                "p50": None,
-                "any_outage": None,
-                "is_synthetic": None,
-                "params_assumed": None,
-            },
-            alt="Top 50 simulated feeder overload warning and overload days ranked by P90 utilization",
+    with col_fw.card(f"Advisory warnings — {selected_feeder}", icon=":material/notifications_active:"):
+        sel_warns = f_df[f_df["warning_level"].isin(["WARNING", "OVERLOAD"])].sort_values(
+            ["utilization_p90_pct", "date"], ascending=[False, True]
         )
+        if sel_warns.empty:
+            st.success("No warning or overload days under the active safe limit and threshold.")
+        else:
+            st.dataframe(
+                sel_warns[
+                    ["date", "warning_level", "p90_cal", "utilization_p90_pct", "headroom_p90_mw", "recommended_transfer_mw"]
+                ],
+                hide_index=True,
+                column_config={
+                    "date": st.column_config.TextColumn("Date"),
+                    "warning_level": st.column_config.TextColumn("Level"),
+                    "p90_cal": st.column_config.NumberColumn("P90 (MW)", format="%.2f"),
+                    "utilization_p90_pct": st.column_config.NumberColumn("P90 / limit (%)", format="%.1f%%"),
+                    "headroom_p90_mw": st.column_config.NumberColumn("Headroom (MW)", format="%+.2f"),
+                    "recommended_transfer_mw": st.column_config.NumberColumn("Shift MW", format="%.2f"),
+                },
+                alt=f"Overload warning and recommended load transfer days for {selected_feeder}",
+            )
+
+    if not data["feeder_audit"].empty:
+        aud_exp = st.expander("Substation data-quality audit (missing hours, outages, outliers)", on_change="rerun")
+        if aud_exp.open:
+            with aud_exp:
+                st.dataframe(
+                    data["feeder_audit"],
+                    hide_index=True,
+                    alt="Data quality audit per feeder covering history length, missing hours, suspected zero outages, and extreme outliers",
+                )

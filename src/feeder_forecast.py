@@ -1,9 +1,13 @@
-"""Milestone 8: Per-feeder evening-peak forecast + overload warnings.
+"""Milestone 8 (Engineered for real KSEB substation consultancy):
+Per-feeder evening-peak quantile forecast, safety headroom, recommended load
+transfer MW, and overload warnings.
 
-Kept strictly separate from the statewide Kerala model (outputs saved under
-data/processed/substation/). Currently SIMULATED (is_synthetic = 1) with
-placeholder safe limits (params_assumed = 1) until real KSEB substation CSVs,
-safe-limit ratings, and written permission terms arrive.
+Kept strictly separate from the statewide Kerala model (outputs under
+data/processed/substation/). Automatically detects:
+  - data/processed/substation/substation_hourly.csv (REAL if from data/raw/substation/)
+  - data/raw/substation/feeder_ratings.csv          (REAL ratings -> params_assumed=0)
+Falls back cleanly to config.yaml placeholders (params_assumed=1) and
+synthetic_substation.csv (is_synthetic=1) when real KSEB files are absent.
 """
 
 from pathlib import Path
@@ -34,6 +38,37 @@ def classify_overload(p90_mw: float, safe_limit_mw: float, warn_ratio: float, cr
     return "OK"
 
 
+def compute_engineering_margins(
+    p90_mw: float,
+    safe_limit_mw: float,
+    warn_ratio: float,
+) -> tuple[float, float]:
+    """Return (headroom_p90_mw, recommended_transfer_mw) to keep P90 inside warning margin."""
+    headroom = safe_limit_mw - p90_mw
+    transfer = max(0.0, p90_mw - (warn_ratio * safe_limit_mw))
+    return round(headroom, 3), round(transfer, 3)
+
+
+def load_feeder_ratings(ratings_path: Path, ov_cfg: dict) -> tuple[dict[str, float], dict[str, int], dict[str, str], int]:
+    """Load real KSEB feeder ratings CSV if present; otherwise fall back to config placeholders."""
+    if ratings_path.exists():
+        df = pd.read_csv(ratings_path)
+        limits = {str(r["feeder_id"]).strip(): float(r["safe_limit_mw"]) for _, r in df.iterrows()}
+        crits = {
+            str(r["feeder_id"]).strip(): int(r["is_critical"]) if "is_critical" in df.columns else 0
+            for _, r in df.iterrows()
+        }
+        sources = {
+            str(r["feeder_id"]).strip(): str(r["rating_source"]) if "rating_source" in df.columns else ratings_path.name
+            for _, r in df.iterrows()
+        }
+        return limits, crits, sources, 0
+
+    limits = {k: float(v) for k, v in ov_cfg["safe_limits_mw"].items()}
+    sources = {k: "config_placeholder" for k in limits}
+    return limits, {}, sources, int(ov_cfg["params_assumed"])
+
+
 def aggregate_daily_feeder_peaks(substation_df: pd.DataFrame) -> pd.DataFrame:
     """Collapse hourly feeder rows into one daily evening-peak row per feeder."""
     df = substation_df[substation_df["is_evening_peak"] == 1].copy()
@@ -62,15 +97,20 @@ def forecast_single_feeder(
     feeder_daily: pd.DataFrame,
     feeder_id: str,
     safe_limit_mw: float,
+    rating_source: str,
+    params_assumed: int,
     fc_cfg: dict,
     ov_cfg: dict,
+    critical_override: int | None = None,
 ) -> tuple[pd.DataFrame, list[dict]]:
     """Train relative quantile LightGBM model for one feeder and flag overloads."""
     df = feeder_daily.sort_values("date").reset_index(drop=True).copy()
     window = int(ov_cfg["recent_avg_window_days"])
     warn_ratio = float(ov_cfg["warning_threshold_ratio"])
     crit_ratio = float(ov_cfg["critical_threshold_ratio"])
-    params_assumed = int(ov_cfg["params_assumed"])
+
+    if critical_override is not None:
+        df["is_critical"] = int(critical_override)
 
     # Mask outage days before computing lags/recent average so fault drops don't leak.
     clean_peak = df["evening_peak_mw"].where(df["any_outage"] == 0)
@@ -125,6 +165,10 @@ def forecast_single_feeder(
         tp10_raw - cqr_q, tp50, tp90_raw + cqr_q
     )
 
+    margins = [compute_engineering_margins(float(v), safe_limit_mw, warn_ratio) for v in tp90_cal]
+    headroom_col = [m[0] for m in margins]
+    transfer_col = [m[1] for m in margins]
+
     out_df = pd.DataFrame({
         "date": test_df["date"].dt.strftime("%Y-%m-%d").to_numpy(),
         "feeder_id": feeder_id,
@@ -135,7 +179,10 @@ def forecast_single_feeder(
         "p50": np.round(tp50_cal, 3),
         "p90_cal": np.round(tp90_cal, 3),
         "safe_limit_mw": safe_limit_mw,
+        "rating_source": rating_source,
         "utilization_p90_pct": np.round(100.0 * tp90_cal / safe_limit_mw, 1),
+        "headroom_p90_mw": headroom_col,
+        "recommended_transfer_mw": transfer_col,
         "warning_level": [
             classify_overload(float(v), safe_limit_mw, warn_ratio, crit_ratio) for v in tp90_cal
         ],
@@ -179,22 +226,37 @@ def forecast_single_feeder(
 
 def main() -> None:
     config = load_config(CONFIG_PATH)
-    sub_path = PROJECT_ROOT / config["paths"]["synthetic_substation_csv"]
+    standardized_path = PROJECT_ROOT / config["paths"]["substation_hourly_csv"]
+    fallback_path = PROJECT_ROOT / config["paths"]["synthetic_substation_csv"]
+    ratings_path = PROJECT_ROOT / config["paths"]["raw_feeder_ratings_csv"]
     preds_path = PROJECT_ROOT / config["paths"]["substation_feeder_preds_csv"]
     metrics_path = PROJECT_ROOT / config["paths"]["substation_feeder_metrics_csv"]
     warnings_path = PROJECT_ROOT / config["paths"]["substation_overload_warnings_csv"]
 
     ov_cfg = config["substation_overload"]
-    safe_limits = ov_cfg["safe_limits_mw"]
+    limits, crits, sources, params_assumed = load_feeder_ratings(ratings_path, ov_cfg)
 
-    sub_df = pd.read_csv(sub_path)
+    source_path = standardized_path if standardized_path.exists() else fallback_path
+    sub_df = pd.read_csv(source_path)
     daily_all = aggregate_daily_feeder_peaks(sub_df)
 
     pred_frames = []
     metric_rows = []
     for feeder_id, group in daily_all.groupby("feeder_id", sort=True):
-        safe_limit = float(safe_limits[feeder_id])
-        p_df, m_rows = forecast_single_feeder(group, feeder_id, safe_limit, config["forecasting"], ov_cfg)
+        if feeder_id not in limits:
+            raise KeyError(
+                f"Missing safe_limit_mw for feeder '{feeder_id}'. Add it to {ratings_path} or config.yaml."
+            )
+        p_df, m_rows = forecast_single_feeder(
+            feeder_daily=group,
+            feeder_id=feeder_id,
+            safe_limit_mw=limits[feeder_id],
+            rating_source=sources[feeder_id],
+            params_assumed=params_assumed,
+            fc_cfg=config["forecasting"],
+            ov_cfg=ov_cfg,
+            critical_override=crits.get(feeder_id),
+        )
         pred_frames.append(p_df)
         metric_rows.extend(m_rows)
 
@@ -211,9 +273,11 @@ def main() -> None:
     metrics_df.to_csv(metrics_path, index=False)
     warnings_df.to_csv(warnings_path, index=False)
 
-    print("Milestone 8 complete — SIMULATED substation track (is_synthetic=1, params_assumed=1)")
+    data_label = "SIMULATED" if int(preds_df["is_synthetic"].max()) == 1 else "REAL"
+    rating_label = "PLACEHOLDER" if params_assumed == 1 else "REAL"
+    print(f"Milestone 8 complete — {data_label} loads | {rating_label} ratings (is_synthetic={int(preds_df['is_synthetic'].max())}, params_assumed={params_assumed})")
+    print(f"Source file: {source_path.name}")
     print(f"Total WARNING rows: {int((preds_df['warning_level'] == 'WARNING').sum())} | OVERLOAD rows: {int((preds_df['warning_level'] == 'OVERLOAD').sum())}")
-    print("\nPer-feeder metrics vs same_day_last_week:")
     print(metrics_df.to_string(index=False))
     print(f"\nSaved predictions to: {preds_path}")
     print(f"Saved metrics to:     {metrics_path}")
