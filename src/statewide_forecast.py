@@ -30,11 +30,21 @@ BASE_FEATURE_COLS = [
     "month",
     "season_code",
     "is_holiday",
+    "is_pre_holiday",
+    "is_post_holiday",
     "temp_evening_c",
     "temp_max_c",
+    "temp_delta_1d",
+    "temp_max_delta_1d",
+    "cdd_26",
+    "heat_proxy",
     "humidity_evening_pct",
     "rain_evening_mm",
+    "lag_2d_resid",
     "lag_7d_resid",
+    "lag_14d_resid",
+    "same_dow_4w_resid",
+    "energy_lag1_delta",
 ]
 
 
@@ -47,12 +57,15 @@ def prepare_statewide_dataset(
     """Merge daily PSP demand with weather/calendar and build causal relative features."""
     psp = psp_df.copy()
     psp["date"] = pd.to_datetime(psp["date"])
+    if "energy_met_mu" not in psp.columns:
+        psp["energy_met_mu"] = np.nan
+
     wc = wc_df.copy()
     wc["date"] = pd.to_datetime(wc["date"])
 
-    # Merge onto a continuous daily calendar index so shift(7) always equals 7 days.
+    # Merge onto a continuous daily calendar index so shift(k) always equals k days.
     df = wc.merge(
-        psp[["date", "true_demand_mw", "shed_adjusted", "is_synthetic"]],
+        psp[["date", "true_demand_mw", "energy_met_mu", "shed_adjusted", "is_synthetic"]],
         on="date",
         how="left",
         suffixes=("_wc", ""),
@@ -70,7 +83,31 @@ def prepare_statewide_dataset(
 
     df["target_resid_mw"] = df["true_demand_mw"] - df["recent_avg_mw"]
     df["same_time_last_week_mw"] = df["true_demand_mw"].shift(7)
+    df["lag_2d_resid"] = df["true_demand_mw"].shift(2) - df["recent_avg_mw"].shift(2)
     df["lag_7d_resid"] = df["same_time_last_week_mw"] - df["recent_avg_mw"].shift(7)
+    df["lag_14d_resid"] = df["true_demand_mw"].shift(14) - df["recent_avg_mw"].shift(14)
+
+    # Mean residual for the same day of week over the prior 4 weeks.
+    dow_lags = pd.concat(
+        [df["true_demand_mw"].shift(k) - df["recent_avg_mw"].shift(k) for k in (7, 14, 21, 28)],
+        axis=1,
+    )
+    df["same_dow_4w_resid"] = dow_lags.mean(axis=1)
+
+    # Causal daily energy momentum (lagged by issue_lag_days).
+    e_past = df["energy_met_mu"].shift(issue_lag_days)
+    e_avg = e_past.rolling(window=recent_window_days, min_periods=max(3, recent_window_days // 2)).mean()
+    df["energy_lag1_delta"] = e_past - e_avg
+
+    # Day-ahead forecast weather deltas and cooling proxies (no observed future weather).
+    df["temp_delta_1d"] = df["temp_evening_c"] - df["temp_evening_c"].shift(1)
+    df["temp_max_delta_1d"] = df["temp_max_c"] - df["temp_max_c"].shift(1)
+    df["cdd_26"] = np.maximum(0.0, df["temp_evening_c"] - 26.0)
+    df["heat_proxy"] = df["temp_evening_c"] + 0.05 * df["humidity_evening_pct"]
+
+    # Holiday-adjacent calendar flags (known in advance).
+    df["is_pre_holiday"] = df["is_holiday"].shift(-1).fillna(0).astype(int)
+    df["is_post_holiday"] = df["is_holiday"].shift(1).fillna(0).astype(int)
 
     feature_cols = list(BASE_FEATURE_COLS)
     if issue_lag_days <= 1:
