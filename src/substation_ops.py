@@ -1,17 +1,24 @@
-"""Advanced substation control-room operations helpers (#1, #3, #4, #5, #6, #7, #8, #9).
+"""Advanced substation control-room operations helpers (#1, #3-#9 + HITL #2,#3,#5,#6,#7).
 
 Provides pure, unit-tested calculations keeping all assumptions explicit:
   #1 Hourly evening-peak alarm timeline (18:00-22:00)
   #3 Simultaneous (coincident) vs summed transformer peak + diversity factor
   #4 Persistent shift handover & alarm acknowledgement log (CSV)
-  #5 Feeder-to-feeder safe transfer compatibility checker
+  #5 Feeder-to-feeder safe transfer compatibility checker (with manual feeder lock)
   #6 Lead-time alarm checks (24h / 6h / 1h) with weather-revision sensitivity
   #7 Apparent power (MVA), voltage-drop proxy, and top-oil temperature proxy
   #8 Outage / fault classification & trip history
   #9 Ambient-adjusted dynamic transformer rating
+  HITL #2 Manual feeder lock / outage mode (excluded as transfer target)
+  HITL #3 Local event / override MW adjustment helper
+  HITL #5 Feedback-driven recalibration / model drift monitor
+  HITL #6 Immutable append-only audit trail with SHA-256 hash chain
+  HITL #7 Confidence-gated forecast trust & escalation check
 """
 
+import csv
 from datetime import datetime
+import hashlib
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -146,8 +153,14 @@ def build_safe_transfer_map(
     feeder_day_df: pd.DataFrame,
     adjacency: dict[str, list[str]],
     warn_ratio: float,
+    locked_feeders: list[str] | set[str] | None = None,
 ) -> pd.DataFrame:
-    """Check adjacent feeders to find safe load-transfer targets with spare P90 headroom."""
+    """Check adjacent feeders to find safe load-transfer targets with spare P90 headroom.
+
+    Any feeder listed in ``locked_feeders`` is treated as out-of-service / locked by the
+    operator and is excluded from acting as a transfer receiver.
+    """
+    locked_set = {str(f) for f in (locked_feeders or [])}
     lookup = {}
     for _, row in feeder_day_df.iterrows():
         fid = str(row["feeder_id"])
@@ -162,16 +175,33 @@ def build_safe_transfer_map(
             "safe_headroom": safe_headroom,
             "need_transfer": need_transfer,
             "is_critical": int(row["is_critical"]),
+            "is_locked": fid in locked_set,
         }
 
     rows = []
     for fid in sorted(lookup.keys()):
         info = lookup[fid]
+        if info["is_locked"]:
+            rows.append({
+                "source_feeder": fid,
+                "is_critical": info["is_critical"],
+                "needed_transfer_mw": 0.0,
+                "best_neighbor": "",
+                "neighbor_safe_room_mw": 0.0,
+                "transfer_status": "LOCKED_OUT",
+                "recommendation": "OUT OF SERVICE — locked by operator (excluded as transfer target)",
+            })
+            continue
+
         need = info["need_transfer"]
         neighbors = adjacency.get(fid, [])
         candidates = []
+        locked_neighbors = []
         for n_id in neighbors:
             if n_id not in lookup:
+                continue
+            if lookup[n_id]["is_locked"]:
+                locked_neighbors.append(n_id)
                 continue
             n_head = lookup[n_id]["safe_headroom"]
             if n_head > 0.01:
@@ -184,17 +214,19 @@ def build_safe_transfer_map(
             avail_mw = 0.0
             status = "SAFE"
         elif not candidates:
-            rec = "NO SAFE NEIGHBOR — use battery/purchase or upstream tie"
+            locked_note = f" (bypassed locked: {', '.join(locked_neighbors)})" if locked_neighbors else ""
+            rec = f"NO SAFE NEIGHBOR — use battery/purchase or upstream tie{locked_note}"
             best_neighbor = ""
             avail_mw = 0.0
             status = "BLOCKED"
         else:
             best_neighbor, avail_mw = candidates[0]
+            locked_note = f" [bypassed locked: {', '.join(locked_neighbors)}]" if locked_neighbors else ""
             if avail_mw >= need:
-                rec = f"Shift {need:.2f} MW → {best_neighbor} ({avail_mw:.2f} MW safe room)"
+                rec = f"Shift {need:.2f} MW → {best_neighbor} ({avail_mw:.2f} MW safe room){locked_note}"
                 status = "SAFE_TARGET"
             else:
-                rec = f"Partial: shift {avail_mw:.2f} MW → {best_neighbor}; {need - avail_mw:.2f} MW still exposed"
+                rec = f"Partial: shift {avail_mw:.2f} MW → {best_neighbor}; {need - avail_mw:.2f} MW still exposed{locked_note}"
                 status = "PARTIAL"
 
         rows.append({
@@ -297,3 +329,255 @@ def append_shift_log(
     log_path.parent.mkdir(parents=True, exist_ok=True)
     updated.to_csv(log_path, index=False)
     return updated
+
+
+# --- HITL #6: Immutable append-only audit trail with SHA-256 hash chain ---
+
+AUDIT_TRAIL_COLS = [
+    "entry_id",
+    "logged_at",
+    "target_date",
+    "operator",
+    "model_suggested_alarm",
+    "model_p90_mw",
+    "event_adj_mw",
+    "effective_p90_mw",
+    "locked_feeders",
+    "trust_level",
+    "operator_decision",
+    "reason_tag",
+    "actual_peak_mw",
+    "note",
+    "prev_hash",
+    "entry_hash",
+]
+
+AUDIT_GENESIS_HASH = "GENESIS"
+
+
+def _compute_audit_hash(record: dict) -> str:
+    payload = "|".join(str(record.get(col, "")) for col in AUDIT_TRAIL_COLS[:-1])
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def load_audit_trail(audit_path: Path) -> pd.DataFrame:
+    if audit_path.exists():
+        # Read all columns as exact strings so hash-chain verification matches byte-for-byte.
+        return pd.read_csv(audit_path, dtype=str, keep_default_na=False)
+    return pd.DataFrame(columns=AUDIT_TRAIL_COLS)
+
+
+def verify_audit_chain(audit_df: pd.DataFrame) -> bool:
+    """Verify hash-chain integrity across all audit rows (oldest -> newest)."""
+    if audit_df.empty:
+        return True
+    expected_prev = AUDIT_GENESIS_HASH
+    for _, row in audit_df.iterrows():
+        rec = {col: row.get(col, "") for col in AUDIT_TRAIL_COLS[:-1]}
+        if str(rec["prev_hash"]) != expected_prev:
+            return False
+        actual_hash = str(row.get("entry_hash", ""))
+        if _compute_audit_hash(rec) != actual_hash:
+            return False
+        expected_prev = actual_hash
+    return True
+
+
+def append_audit_event(
+    audit_path: Path,
+    target_date: str,
+    operator: str,
+    model_suggested_alarm: str,
+    model_p90_mw: float,
+    event_adj_mw: float,
+    locked_feeders: list[str],
+    trust_level: str,
+    operator_decision: str,
+    reason_tag: str,
+    actual_peak_mw: float | None,
+    note: str,
+) -> pd.DataFrame:
+    """Strictly append one hash-chained decision row (never modifies prior rows)."""
+    existing = load_audit_trail(audit_path)
+    next_id = int(existing["entry_id"].astype(int).max()) + 1 if not existing.empty else 1
+    prev_hash = str(existing.iloc[-1]["entry_hash"]) if not existing.empty else AUDIT_GENESIS_HASH
+
+    eff_p90 = round(float(model_p90_mw) + float(event_adj_mw), 3)
+    actual_str = "" if actual_peak_mw is None or np.isnan(actual_peak_mw) else f"{float(actual_peak_mw):.3f}"
+    rec = {
+        "entry_id": str(next_id),
+        "logged_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "target_date": str(target_date),
+        "operator": operator.strip() or "Shift Engineer",
+        "model_suggested_alarm": str(model_suggested_alarm),
+        "model_p90_mw": f"{float(model_p90_mw):.3f}",
+        "event_adj_mw": f"{float(event_adj_mw):+.3f}",
+        "effective_p90_mw": f"{eff_p90:.3f}",
+        "locked_feeders": ", ".join(sorted(locked_feeders)) if locked_feeders else "None",
+        "trust_level": str(trust_level),
+        "operator_decision": str(operator_decision),
+        "reason_tag": str(reason_tag),
+        "actual_peak_mw": actual_str,
+        "note": note.strip(),
+        "prev_hash": prev_hash,
+    }
+    rec["entry_hash"] = _compute_audit_hash(rec)
+
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not audit_path.exists()
+    with audit_path.open("a", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=AUDIT_TRAIL_COLS)
+        if write_header:
+            writer.writeheader()
+        writer.writerow(rec)
+    return load_audit_trail(audit_path)
+
+
+# --- HITL #7: Confidence-gated escalation ---
+
+def assess_forecast_trust(
+    focus_date: str,
+    ambient_temp_c: float,
+    hourly_sub_df: pd.DataFrame,
+    focus_feeders_df: pd.DataFrame,
+    locked_feeders: list[str],
+    event_adj_mw: float,
+    hitl_cfg: dict,
+) -> dict:
+    """Label forecast trust honestly based on data quality, weather extremes, outages, and overrides."""
+    reasons: list[str] = []
+    severe = False
+
+    expected_n = int(hitl_cfg["expected_feeder_count"])
+    if focus_feeders_df.empty or focus_feeders_df["feeder_id"].nunique() < expected_n:
+        reasons.append(f"Missing feeder data ({focus_feeders_df['feeder_id'].nunique()}/{expected_n} feeders)")
+        severe = True
+    elif focus_feeders_df[["p10_cal", "p50", "p90_cal"]].isna().any().any():
+        reasons.append("Missing quantile prediction (NaN values)")
+        severe = True
+
+    hi_c = float(hitl_cfg["extreme_temp_high_c"])
+    lo_c = float(hitl_cfg["extreme_temp_low_c"])
+    if np.isnan(ambient_temp_c):
+        reasons.append("Ambient evening temperature missing")
+    elif ambient_temp_c >= hi_c:
+        reasons.append(f"Extreme heat ({ambient_temp_c:.1f}°C ≥ {hi_c:.1f}°C)")
+        severe = True
+    elif ambient_temp_c <= lo_c:
+        reasons.append(f"Unusually cool ({ambient_temp_c:.1f}°C ≤ {lo_c:.1f}°C)")
+
+    lookback = int(hitl_cfg["recent_outage_lookback_days"])
+    if not hourly_sub_df.empty and "is_outage" in hourly_sub_df.columns:
+        ts = pd.to_datetime(hourly_sub_df["timestamp"])
+        focus_dt = pd.Timestamp(focus_date)
+        start_dt = focus_dt - pd.Timedelta(days=lookback)
+        win = hourly_sub_df[(ts >= start_dt) & (ts <= focus_dt + pd.Timedelta(hours=23))]
+        n_out = int((win["is_outage"] == 1).sum())
+        if n_out > 0:
+            reasons.append(f"Recent outage history ({n_out} outage hrs in last {lookback}d)")
+
+    if not focus_feeders_df.empty:
+        p50_sum = float(focus_feeders_df["p50"].sum())
+        band_sum = float((focus_feeders_df["p90_cal"] - focus_feeders_df["p10_cal"]).sum())
+        wide_ratio = float(hitl_cfg["wide_band_ratio"])
+        if p50_sum > 0 and (band_sum / p50_sum) >= wide_ratio:
+            reasons.append(f"Wide uncertainty band ({100.0 * band_sum / p50_sum:.0f}% of P50)")
+
+    if locked_feeders:
+        reasons.append(f"Manual feeder lock active ({len(locked_feeders)} out of service)")
+    if abs(float(event_adj_mw)) > 1e-6:
+        reasons.append(f"Local event override active ({float(event_adj_mw):+.2f} MW)")
+
+    if not reasons:
+        level = "NORMAL"
+        action = "Model signals within normal operating bounds — follow standard pre-outage checklist."
+    elif severe or len(reasons) >= 2:
+        level = "LOW_TRUST_VERIFY_MANUALLY"
+        action = "Escalate for manual engineer review: verify SCADA meters, weather update, and tie headroom."
+    else:
+        level = "CAUTION"
+        action = "Spot-check flagged condition before acting on automated guidance."
+
+    return {
+        "trust_level": level,
+        "trigger_count": len(reasons),
+        "trust_reasons": reasons,
+        "trust_action": action,
+    }
+
+
+# --- HITL #5: Feedback-driven recalibration / model drift monitor ---
+
+def evaluate_model_drift(
+    trace_df: pd.DataFrame,
+    audit_df: pd.DataFrame,
+    hitl_cfg: dict,
+) -> dict:
+    """Detect forecast error drift and repeated operator overrides to queue retraining."""
+    win = int(hitl_cfg["drift_window_days"])
+    mae_ratio_thr = float(hitl_cfg["mae_drift_ratio"])
+    bias_thr = float(hitl_cfg["bias_drift_mw"])
+    ovr_thr = int(hitl_cfg["override_retrain_threshold"])
+
+    reasons: list[str] = []
+    flagged_dates: list[str] = []
+
+    if trace_df.empty:
+        return {
+            "status": "HEALTHY",
+            "recent_mae_mw": 0.0,
+            "baseline_mae_mw": 0.0,
+            "mae_ratio": 1.0,
+            "recent_bias_mw": 0.0,
+            "override_count": 0,
+            "reasons": ["Insufficient error history"],
+            "flagged_dates": [],
+        }
+
+    ordered = trace_df.sort_values("date").reset_index(drop=True)
+    recent = ordered.tail(win)
+    baseline = ordered.iloc[:-len(recent)] if len(ordered) > len(recent) else ordered
+
+    recent_mae = float(recent["err_p50_mw"].abs().mean())
+    base_mae = float(baseline["err_p50_mw"].abs().mean())
+    mae_ratio = recent_mae / base_mae if base_mae > 1e-6 else 1.0
+    recent_bias = float(recent["err_p50_mw"].mean())
+
+    if len(ordered) > win and mae_ratio >= mae_ratio_thr:
+        reasons.append(f"Recent {win}d MAE ({recent_mae:.3f} MW) is {mae_ratio:.2f}× baseline ({base_mae:.3f} MW)")
+    if abs(recent_bias) >= bias_thr:
+        direction = "over" if recent_bias > 0 else "under"
+        reasons.append(f"Recent {win}d bias ({recent_bias:+.3f} MW) indicates systematic {direction}-forecast")
+
+    # Queue worst recent days (> 1.5x baseline MAE) for data audit / retraining review.
+    audit_cutoff = max(base_mae * 1.5, bias_thr)
+    bad_recent = recent[recent["err_p50_mw"].abs() >= audit_cutoff]
+    flagged_dates.extend(bad_recent["date"].astype(str).tolist())
+
+    override_count = 0
+    if not audit_df.empty and "operator_decision" in audit_df.columns:
+        is_ovr = audit_df["operator_decision"].astype(str).str.contains("Override|Event", case=False, na=False)
+        override_count = int(is_ovr.sum())
+        if override_count >= ovr_thr:
+            reasons.append(f"{override_count} operator overrides logged (threshold: {ovr_thr})")
+        ovr_dates = audit_df.loc[is_ovr, "target_date"].astype(str).tolist()
+        flagged_dates.extend(ovr_dates)
+
+    flagged_dates = sorted(set(flagged_dates))
+    if len(reasons) >= 2 or override_count >= ovr_thr or (len(ordered) > win and mae_ratio >= mae_ratio_thr):
+        status = "RETRAIN_RECOMMENDED"
+    elif reasons:
+        status = "WATCH"
+    else:
+        status = "HEALTHY"
+
+    return {
+        "status": status,
+        "recent_mae_mw": round(recent_mae, 3),
+        "baseline_mae_mw": round(base_mae, 3),
+        "mae_ratio": round(mae_ratio, 2),
+        "recent_bias_mw": round(recent_bias, 3),
+        "override_count": override_count,
+        "reasons": reasons,
+        "flagged_dates": flagged_dates,
+    }

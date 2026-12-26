@@ -36,6 +36,7 @@ paths:
   substation_plan_daily_csv: "data/processed/substation/substation_plan_daily.csv"
   substation_plan_comparison_csv: "data/processed/substation/substation_plan_comparison.csv"
   shift_handover_log_csv: "data/processed/substation/shift_handover_log.csv"
+  audit_trail_csv: "data/processed/substation/operator_audit_trail.csv"
 
 statewide:
   # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)
@@ -111,6 +112,20 @@ substation_overload:
     F3_Residential_South: ["F2_Residential_North", "F5_Agri_Mix"]
     F4_Commercial: ["F1_Hospital", "F5_Agri_Mix"]
     F5_Agri_Mix: ["F3_Residential_South", "F4_Commercial"]
+  # Human-in-the-loop (HITL) thresholds (#2 lock, #3 event override, #5 drift, #6 audit, #7 trust)
+  hitl:
+    params_assumed: 1
+    event_adj_min_mw: -5.0
+    event_adj_max_mw: 5.0
+    drift_window_days: 14
+    mae_drift_ratio: 1.25
+    bias_drift_mw: 0.35
+    override_retrain_threshold: 3
+    extreme_temp_high_c: 34.0
+    extreme_temp_low_c: 20.0
+    recent_outage_lookback_days: 3
+    wide_band_ratio: 0.25
+    expected_feeder_count: 5
 
 forecasting:
   # Chronological split fractions (must sum to 1.0); shared with Step 3.

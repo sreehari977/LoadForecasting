@@ -24,7 +24,9 @@ if str(SRC_DIR) not in sys.path:
 
 from feeder_forecast import classify_overload, compute_engineering_margins  # noqa: E402
 from substation_ops import (  # noqa: E402
+    append_audit_event,
     append_shift_log,
+    assess_forecast_trust,
     build_hourly_evening_timeline,
     build_lead_time_alerts,
     build_safe_transfer_map,
@@ -32,7 +34,10 @@ from substation_ops import (  # noqa: E402
     compute_coincident_peaks,
     compute_dynamic_safe_limit,
     compute_electrical_proxies,
+    evaluate_model_drift,
+    load_audit_trail,
     load_shift_log,
+    verify_audit_chain,
 )
 from substation_plan import (  # noqa: E402
     STRATEGIES,
@@ -47,6 +52,7 @@ COLOR_OK = "#059669"
 COLOR_WARN = "#D97706"
 COLOR_CRIT = "#DC2626"
 COLOR_TRANSFER = "#1D4ED8"
+COLOR_LOCKED = "#64748B"
 
 st.set_page_config(
     page_title="LoadForecaster — Substation pre-outage alarm console",
@@ -130,8 +136,10 @@ def build_feeder_schematic_option(
     dynamic_limit_mw: float,
     sub_alarm: str,
     warn_ratio: float,
+    locked_feeders: list[str] | None = None,
 ) -> dict:
     """Single-line substation schematic (110/11 kV bus -> 5 feeder lines + safe transfer hints)."""
+    locked_set = {str(f) for f in (locked_feeders or [])}
     bus_name = "Substation Bus\n110/11 kV"
     sub_util = 100.0 * sub_p90_mw / dynamic_limit_mw if dynamic_limit_mw > 0 else 0.0
     sub_short = "OVERLOAD" if sub_alarm == "CRITICAL_OVERLOAD" else ("WARNING" if sub_alarm == "WARNING" else "OK")
@@ -163,11 +171,22 @@ def build_feeder_schematic_option(
         lim = float(row["safe_limit_mw"])
         util = 100.0 * p90 / lim if lim > 0 else 0.0
         lvl = classify_overload(p90, lim, warn_ratio, 1.00)
-        color = _status_color(lvl)
+        is_locked = fid in locked_set
+        color = COLOR_LOCKED if is_locked else _status_color(lvl)
         crit_tag = " [CRITICAL]" if int(row["is_critical"]) == 1 else ""
         px, py = positions[i % len(positions)]
-        short_lvl = "OVERLOAD" if lvl == "OVERLOAD" else ("WARN" if lvl == "WARNING" else "ACTIVE OK")
-        width = 8 if lvl == "OVERLOAD" else (5 if lvl == "WARNING" else 3)
+        if is_locked:
+            short_lvl = "LOCKED / OOS"
+            width = 2
+            line_type = "dashed"
+            edge_label = "OOS"
+            node_label = f"{fid}{crit_tag}\nLOCKED / OUT OF SERVICE"
+        else:
+            short_lvl = "OVERLOAD" if lvl == "OVERLOAD" else ("WARN" if lvl == "WARNING" else "ACTIVE OK")
+            width = 8 if lvl == "OVERLOAD" else (5 if lvl == "WARNING" else 3)
+            line_type = "solid"
+            edge_label = f"{p90:.2f} MW"
+            node_label = f"{fid}{crit_tag}\n{short_lvl} · {p90:.2f}/{lim:.1f} MW ({util:.0f}%)"
 
         nodes.append({
             "name": fid,
@@ -181,14 +200,14 @@ def build_feeder_schematic_option(
                 "position": "inside",
                 "color": "#FFFFFF",
                 "fontSize": 11,
-                "formatter": f"{fid}{crit_tag}\n{short_lvl} · {p90:.2f}/{lim:.1f} MW ({util:.0f}%)",
+                "formatter": node_label,
             },
         })
         links.append({
             "source": bus_name,
             "target": fid,
-            "lineStyle": {"color": color, "width": width, "type": "solid"},
-            "label": {"show": True, "formatter": f"{p90:.2f} MW", "fontSize": 10},
+            "lineStyle": {"color": color, "width": width, "type": line_type},
+            "label": {"show": True, "formatter": edge_label, "fontSize": 10},
         })
 
     for _, trow in transfer_df.iterrows():
@@ -394,8 +413,11 @@ config = load_config()
 data = load_substation_data(config["paths"])
 ov_cfg = config["substation_overload"]
 elec_cfg = ov_cfg["electrical"]
+hitl_cfg = ov_cfg["hitl"]
 adjacency = ov_cfg["feeder_adjacency"]
 shift_log_path = PROJECT_ROOT / config["paths"]["shift_handover_log_csv"]
+audit_trail_path = PROJECT_ROOT / config["paths"]["audit_trail_csv"]
+all_feeder_ids = sorted(data["feeder_preds"]["feeder_id"].unique().tolist())
 
 DEFAULT_SUPPLY = float(config["grid"]["supply_limit_mw"])
 DEFAULT_BAT = float(config["grid"]["battery_max_power_mw"])
@@ -409,6 +431,9 @@ def reset_controls() -> None:
     st.session_state["sub_purchase_mw"] = DEFAULT_BUY
     st.session_state["sub_warn_pct"] = DEFAULT_WARN_PCT
     st.session_state["use_dynamic_rating"] = True
+    st.session_state["locked_feeders"] = []
+    st.session_state["event_adj_mw"] = 0.0
+    st.session_state["event_note"] = ""
 
 
 # --- Sidebar Controls ---
@@ -426,6 +451,30 @@ with st.sidebar:
     battery_max_mw = st.slider("Battery discharge cap (MW)", 0.0, 10.0, DEFAULT_BAT, 0.5, key="sub_battery_mw")
     max_purchase_mw = st.slider("Max short-term purchase (MW)", 0.0, 8.0, DEFAULT_BUY, 0.5, key="sub_purchase_mw")
     warn_pct = st.slider("Pre-outage alarm threshold (%)", 70, 98, DEFAULT_WARN_PCT, 1, key="sub_warn_pct")
+
+    with st.expander("Operator HITL overrides", icon=":material/engineering:", expanded=False):
+        locked_feeders = st.multiselect(
+            "Lock feeder / out of service",
+            options=all_feeder_ids,
+            default=[],
+            key="locked_feeders",
+            help="Marks a feeder out of service so transfer hints immediately route around it.",
+        )
+        event_adj_mw = st.number_input(
+            "Local event override (MW)",
+            min_value=float(hitl_cfg["event_adj_min_mw"]),
+            max_value=float(hitl_cfg["event_adj_max_mw"]),
+            value=0.0,
+            step=0.1,
+            key="event_adj_mw",
+            help="Adjust focus-date peak for unmodeled local events (festival, VIP load, industrial shutdown). Does not modify raw CSVs.",
+        )
+        event_note = st.text_input(
+            "Event reason (optional)",
+            placeholder="e.g., Temple festival crowd",
+            key="event_note",
+        )
+
     st.button("Reset defaults", icon=":material/restart_alt:", on_click=reset_controls, width="stretch")
     st.caption("Tip: Switch between **Light** and **Dark** mode from the top-right Settings menu.")
 
@@ -454,11 +503,38 @@ p50_daily = daily_all[daily_all["strategy"] == "p50"].reset_index(drop=True)
 lw_daily = daily_all[daily_all["strategy"] == "sample_last_week"].reset_index(drop=True)
 focus_row = p90_daily[p90_daily["date"] == focus_date].iloc[0]
 focus_feeders = data["feeder_preds"][data["feeder_preds"]["date"] == focus_date].copy()
-focus_transfers = build_safe_transfer_map(focus_feeders, adjacency, warn_ratio)
+focus_transfers = build_safe_transfer_map(focus_feeders, adjacency, warn_ratio, locked_feeders=locked_feeders)
+
+# Apply transparent operator local event adjustment (#3) to focus-date effective peak
+model_p90_mw = float(focus_row["sub_p90_cal"])
+effective_p90_mw = max(0.0, round(model_p90_mw + float(event_adj_mw), 3))
+eff_ratio = effective_p90_mw / effective_limit_mw if effective_limit_mw > 0 else 0.0
+effective_alarm = (
+    "CRITICAL_OVERLOAD" if eff_ratio >= 1.0 else ("WARNING" if eff_ratio >= warn_ratio else "NORMAL")
+)
+model_alarm = str(focus_row["alarm_level"])
+
+# Assess confidence-gated trust level (#7) & load audit trail (#6)
+trust_info = assess_forecast_trust(
+    focus_date=focus_date,
+    ambient_temp_c=ambient_temp,
+    hourly_sub_df=data["hourly_sub"],
+    focus_feeders_df=focus_feeders,
+    locked_feeders=locked_feeders,
+    event_adj_mw=event_adj_mw,
+    hitl_cfg=hitl_cfg,
+)
+audit_df = load_audit_trail(audit_trail_path)
+audit_chain_ok = verify_audit_chain(audit_df)
 
 # --- Clean Header + Status Badges ---
 is_syn = int(data["sub_daily"]["is_synthetic"].max()) == 1
 is_assumed = int(data["sub_daily"]["params_assumed"].max()) == 1
+trust_lvl = trust_info["trust_level"]
+trust_badge_label = (
+    "Trust: Normal" if trust_lvl == "NORMAL" else ("Trust: Caution" if trust_lvl == "CAUTION" else "Trust: Verify manually")
+)
+trust_badge_color = "green" if trust_lvl == "NORMAL" else ("orange" if trust_lvl == "CAUTION" else "red")
 
 with st.container(horizontal=True, vertical_alignment="center"):
     st.title("Substation pre-outage alarm console", icon=":material/electric_bolt:", anchor=False)
@@ -473,8 +549,13 @@ with st.container(horizontal=True):
         icon=":material/info:" if is_assumed else ":material/verified_user:",
         color="orange" if is_assumed else "green",
     )
+    st.badge(trust_badge_label, icon=":material/verified_user:" if trust_lvl == "NORMAL" else ":material/warning:", color=trust_badge_color)
     st.badge(f"Focus: {focus_date}", icon=":material/calendar_today:", color="blue")
     st.badge("F1_Hospital protected", icon=":material/local_hospital:", color="green")
+    if locked_feeders:
+        st.badge(f"{len(locked_feeders)} feeder(s) locked", icon=":material/lock:", color="violet")
+    if abs(float(event_adj_mw)) > 1e-6:
+        st.badge(f"Event adj: {event_adj_mw:+.2f} MW", icon=":material/edit_calendar:", color="blue")
 
 if is_syn or is_assumed:
     st.caption(
@@ -499,30 +580,50 @@ section = st.segmented_control(
 )
 
 if section == "Alarm & live schematic":
-    alarm = str(focus_row["alarm_level"])
+    alarm = effective_alarm
+    adj_suffix = (
+        f" (includes {event_adj_mw:+.2f} MW local event override"
+        + (f": {event_note}" if event_note.strip() else "")
+        + ")"
+        if abs(float(event_adj_mw)) > 1e-6
+        else ""
+    )
     if alarm == "CRITICAL_OVERLOAD":
         st.error(
-            f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) exceeds active limit "
+            f"**{focus_date}:** Effective P90 peak (`{effective_p90_mw:.2f} MW`{adj_suffix}) exceeds active limit "
             f"(`{effective_limit_mw:.1f} MW`). **Next action:** {focus_row['recommended_action']}",
             title="Critical pre-outage alarm",
             icon=":material/crisis_alert:",
         )
     elif alarm == "WARNING":
         st.warning(
-            f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) crossed {warn_pct}% of "
+            f"**{focus_date}:** Effective P90 peak (`{effective_p90_mw:.2f} MW`{adj_suffix}) crossed {warn_pct}% of "
             f"`{effective_limit_mw:.1f} MW`. **Next action:** {focus_row['recommended_action']}",
             title="Pre-outage warning",
             icon=":material/warning:",
         )
     else:
         st.success(
-            f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) is safely below {warn_pct}% of "
+            f"**{focus_date}:** Effective P90 peak (`{effective_p90_mw:.2f} MW`{adj_suffix}) is safely below {warn_pct}% of "
             f"`{effective_limit_mw:.1f} MW`.",
             title="Normal — no alarm",
             icon=":material/check_circle:",
         )
 
-    elec = compute_electrical_proxies(float(focus_row["sub_p90_cal"]), effective_limit_mw, ambient_temp, elec_cfg)
+    if trust_info["trust_level"] == "LOW_TRUST_VERIFY_MANUALLY":
+        st.warning(
+            "**Triggers:** " + " · ".join(trust_info["trust_reasons"]) + f"\n\n**Action:** {trust_info['trust_action']}",
+            title="Confidence gate: LOW TRUST — verify manually",
+            icon=":material/gpp_maybe:",
+        )
+    elif trust_info["trust_level"] == "CAUTION":
+        st.info(
+            "**Trigger:** " + " · ".join(trust_info["trust_reasons"]) + f"\n\n**Action:** {trust_info['trust_action']}",
+            title="Confidence gate: CAUTION",
+            icon=":material/info:",
+        )
+
+    elec = compute_electrical_proxies(effective_p90_mw, effective_limit_mw, ambient_temp, elec_cfg)
     coinc_val = float(c_row_match["coincident_peak_mw"].iloc[0]) if not c_row_match.empty else float("nan")
     div_ratio = float(c_row_match["diversity_ratio"].iloc[0]) if not c_row_match.empty else float("nan")
 
@@ -535,14 +636,20 @@ if section == "Alarm & live schematic":
     with st.card(
         f"Live feeder-line status schematic — {focus_date}",
         icon=":material/hub:",
-        caption="Green = active OK · Amber = warning (≥ warn %) · Red = overload (≥ 100%) · Dashed blue = safe transfer",
+        caption="Green = active OK · Amber = warning (≥ warn %) · Red = overload (≥ 100%) · Slate dashed = locked/OOS · Blue dashed = safe transfer",
     ):
         st.echarts_chart(
             build_feeder_schematic_option(
-                focus_feeders, focus_transfers, float(focus_row["sub_p90_cal"]), effective_limit_mw, alarm, warn_ratio
+                focus_feeders,
+                focus_transfers,
+                effective_p90_mw,
+                effective_limit_mw,
+                alarm,
+                warn_ratio,
+                locked_feeders=locked_feeders,
             ),
             height=390,
-            alt=f"Single-line substation feeder status schematic for {focus_date} showing active, warning, and overloading feeders and safe transfer links",
+            alt=f"Single-line substation feeder status schematic for {focus_date} showing active, warning, overloading, and locked feeders and safe transfer links",
         )
 
     col_tl, col_lt = st.columns([3, 2])
@@ -558,7 +665,7 @@ if section == "Alarm & live schematic":
             )
 
     with col_lt.card("Lead-time checkpoints (24h / 6h / 1h)", icon=":material/update:", caption=f"Simulated weather shift ({prev_temp:.1f}°C → {ambient_temp:.1f}°C)"):
-        lt_df = build_lead_time_alerts(float(focus_row["sub_p90_cal"]), effective_limit_mw, ambient_temp, prev_temp, warn_ratio)
+        lt_df = build_lead_time_alerts(effective_p90_mw, effective_limit_mw, ambient_temp, prev_temp, warn_ratio)
         st.dataframe(
             lt_df,
             hide_index=True,
@@ -662,6 +769,76 @@ elif section == "Action plan & handover":
             alt="Substation day-ahead operator action plan with alarm levels and plain-English guidance",
         )
 
+    with st.card("Immutable operator decision audit trail", icon=":material/policy:", caption="Append-only hash-chained record: Model suggested → Operator decided → Actual peak") as aucard:
+        aucard.header_extras.badge(
+            "Chain intact" if audit_chain_ok else "Tamper detected!",
+            icon=":material/verified:" if audit_chain_ok else ":material/gpp_bad:",
+            color="green" if audit_chain_ok else "red",
+        )
+        if not audit_df.empty:
+            aucard.header_extras.download_button(
+                "Export audit CSV",
+                data=audit_df.to_csv(index=False).encode("utf-8"),
+                file_name="operator_audit_trail.csv",
+                mime="text/csv",
+                icon=":material/download:",
+            )
+        with st.form("audit_trail_form", clear_on_submit=True):
+            a1, a2, a3 = st.columns(3, vertical_alignment="bottom")
+            aud_operator = a1.text_input("Operator name", placeholder="e.g., AE Nair", key="aud_op")
+            aud_decision = a2.selectbox(
+                "Decision",
+                [
+                    "Accepted model plan",
+                    "Override — conservative",
+                    "Override — relaxed",
+                    "Event override",
+                    "Feeder lock applied",
+                ],
+                key="aud_dec",
+            )
+            aud_reason = a3.selectbox(
+                "Reason tag",
+                ["Routine", "Maintenance", "Festival / VIP event", "Local fault", "Weather uncertainty", "Other"],
+                key="aud_reason",
+            )
+            aud_note = st.text_input(
+                "Audit note (optional)",
+                placeholder="e.g., Temple festival +0.8 MW; F2 locked for jumper maintenance.",
+                key="aud_note",
+            )
+            if st.form_submit_button("Append immutable audit entry", icon=":material/lock:", type="primary"):
+                actual_val = float(focus_row["sub_actual_mw"]) if "sub_actual_mw" in focus_row.index else None
+                combined_note = aud_note.strip()
+                if event_note.strip() and event_note.strip() not in combined_note:
+                    combined_note = f"{combined_note} | Event: {event_note.strip()}".strip(" |")
+                append_audit_event(
+                    audit_path=audit_trail_path,
+                    target_date=focus_date,
+                    operator=aud_operator,
+                    model_suggested_alarm=model_alarm,
+                    model_p90_mw=model_p90_mw,
+                    event_adj_mw=float(event_adj_mw),
+                    locked_feeders=locked_feeders,
+                    trust_level=trust_info["trust_level"],
+                    operator_decision=aud_decision,
+                    reason_tag=aud_reason,
+                    actual_peak_mw=actual_val,
+                    note=combined_note,
+                )
+                st.toast(f"Audit entry appended for {focus_date}", icon=":material/verified:")
+                st.success(f"Appended immutable audit entry for {focus_date}.")
+
+        audit_latest = load_audit_trail(audit_trail_path)
+        if audit_latest.empty:
+            st.caption("No audit decisions logged yet. Submit an entry above to start the append-only hash chain.")
+        else:
+            st.dataframe(
+                audit_latest.iloc[::-1],
+                hide_index=True,
+                alt="Immutable append-only audit trail recording model suggestion, operator decision, and actual peak",
+            )
+
     with st.card("Shift handover & alarm acknowledgement log", icon=":material/assignment_turned_in:", caption=f"Logging against focus date: {focus_date}"):
         with st.form("shift_handover_form", clear_on_submit=True):
             c1, c2, c3 = st.columns(3, vertical_alignment="bottom")
@@ -670,7 +847,7 @@ elif section == "Action plan & handover":
             ack_val = c3.checkbox("Alarm acknowledged", value=True)
             note_val = st.text_input("Handover note", placeholder="e.g., Battery pre-charged to 95%, informed section officer.")
             if st.form_submit_button("Save handover entry", icon=":material/save:", type="primary"):
-                append_shift_log(shift_log_path, focus_date, shift_val, operator_val, str(focus_row["alarm_level"]), ack_val, note_val)
+                append_shift_log(shift_log_path, focus_date, shift_val, operator_val, effective_alarm, ack_val, note_val)
                 st.toast(f"Saved handover log for {focus_date}", icon=":material/check_circle:")
                 st.success(f"Saved handover acknowledgement for {focus_date}.")
 
@@ -780,6 +957,27 @@ else:
         "Outage day — inspect meter/trip log",
         np.where(trace_df["err_p50_mw"] < 0, "Under-forecast (shortage risk)", "Over-forecast (safe side)"),
     )
+
+    # HITL #5: Feedback-driven recalibration & model drift monitor
+    drift = evaluate_model_drift(trace_df, audit_df, hitl_cfg)
+    d_color = "green" if drift["status"] == "HEALTHY" else ("orange" if drift["status"] == "WATCH" else "red")
+    with st.card(
+        "Feedback-driven recalibration & model drift monitor",
+        icon=":material/model_training:",
+        caption=f"Rolling {hitl_cfg['drift_window_days']}-day window vs earlier baseline + logged operator overrides",
+    ) as dcard:
+        dcard.header_extras.badge(drift["status"].replace("_", " "), color=d_color)
+        with st.grid(4, gap="medium"):
+            st.metric(f"Recent {hitl_cfg['drift_window_days']}d MAE", f"{drift['recent_mae_mw']:.3f} MW", delta=f"{drift['mae_ratio']:.2f}× baseline", delta_color="off", border=True, height="stretch")
+            st.metric("Baseline MAE", f"{drift['baseline_mae_mw']:.3f} MW", delta="Earlier window", delta_color="off", border=True, height="stretch")
+            st.metric(f"Recent {hitl_cfg['drift_window_days']}d bias", f"{drift['recent_bias_mw']:+.3f} MW", delta="pred − actual", delta_color="off", border=True, height="stretch")
+            st.metric("Operator overrides", f"{drift['override_count']}", delta=f"Retrain trigger: {hitl_cfg['override_retrain_threshold']}", delta_color="off", border=True, height="stretch")
+        if drift["reasons"]:
+            st.warning("**Drift / feedback triggers:** " + " · ".join(drift["reasons"]))
+        else:
+            st.success("No systematic error drift or excessive overrides detected.")
+        if drift["flagged_dates"]:
+            st.caption("Queued dates for data audit / retraining: `" + "`, `".join(drift["flagged_dates"][-12:]) + "`")
 
     with st.card("Forecast error trace (pred − actual MW)", icon=":material/troubleshoot:", caption="Below zero = under-forecast (surprise deficit risk) · Above zero = over-forecast (safe side)"):
         st.echarts_chart(
