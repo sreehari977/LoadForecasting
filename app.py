@@ -1,18 +1,13 @@
 """LoadForecaster — Single-Substation Operations & Pre-Outage Alarm Console.
 
-Oriented solely around ONE substation with:
-  - Graphic single-line feeder status diagram (active / warning / overloading + safe transfers)
-  - Hourly evening-peak alarm timeline (18:00-22:00)
-  - Simultaneous (coincident) vs summed peak & diversity ratio
-  - Ambient-adjusted dynamic transformer rating + electrical/thermal proxies (MVA, kV, oil °C)
-  - 24h / 6h / 1h lead-time alert checkpoints
-  - P90 vs P50 vs Sample (last week) efficiency comparison
-  - Shift handover & alarm acknowledgement log (CSV)
-  - Feeder-to-feeder safe transfer compatibility checker
-  - Error trace, outage/fault classification log, and data-quality audit
-
-Statewide Kerala scripts/data remain intact under data/processed/statewide/ and
-are kept strictly separate from substation MW.
+Polished dual-mode (light/dark via .streamlit/config.toml) Streamlit console
+centered solely on ONE substation:
+  1. Alarm & live schematic  -> single-line feeder diagram, dynamic rating,
+                                MVA/kV/oil °C proxies, hourly timeline, 24h/6h/1h checks
+  2. P90 vs P50 vs Sample    -> live efficiency comparison & scorecard
+  3. Action plan & handover  -> day-ahead shift brief + persistent handover log
+  4. Feeders & transfers     -> safe transfer compatibility + live derating
+  5. Error trace & outages   -> residual trace, worst misses, fault log, data audit
 """
 
 from pathlib import Path
@@ -47,6 +42,12 @@ from substation_plan import (  # noqa: E402
 
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 
+# Palette matched to .streamlit/config.toml semantic status tokens
+COLOR_OK = "#059669"
+COLOR_WARN = "#D97706"
+COLOR_CRIT = "#DC2626"
+COLOR_TRANSFER = "#1D4ED8"
+
 st.set_page_config(
     page_title="LoadForecaster — Substation pre-outage alarm console",
     page_icon=":material/electric_bolt:",
@@ -69,8 +70,10 @@ def load_substation_data(paths: dict) -> dict[str, pd.DataFrame]:
         "hourly_fcst": pd.read_csv(PROJECT_ROOT / paths["forecast_predictions_csv"]),
     }
     hourly_path = PROJECT_ROOT / paths["substation_hourly_csv"]
-    data["hourly_sub"] = pd.read_csv(hourly_path) if hourly_path.exists() else pd.read_csv(
-        PROJECT_ROOT / paths["synthetic_substation_csv"]
+    data["hourly_sub"] = (
+        pd.read_csv(hourly_path)
+        if hourly_path.exists()
+        else pd.read_csv(PROJECT_ROOT / paths["synthetic_substation_csv"])
     )
     audit_path = PROJECT_ROOT / paths["substation_audit_csv"]
     data["feeder_audit"] = pd.read_csv(audit_path) if audit_path.exists() else pd.DataFrame()
@@ -114,10 +117,10 @@ def run_live_substation_plans(
 
 def _status_color(level: str) -> str:
     if level in ("OVERLOAD", "CRITICAL_OVERLOAD"):
-        return "#c62828"
+        return COLOR_CRIT
     if level == "WARNING":
-        return "#ed6c02"
-    return "#2e7d32"
+        return COLOR_WARN
+    return COLOR_OK
 
 
 def build_feeder_schematic_option(
@@ -128,35 +131,31 @@ def build_feeder_schematic_option(
     sub_alarm: str,
     warn_ratio: float,
 ) -> dict:
-    """Native ECharts single-line substation schematic (bus -> 5 feeder lines + safe transfers)."""
+    """Single-line substation schematic (110/11 kV bus -> 5 feeder lines + safe transfer hints)."""
     bus_name = "Substation Bus\n110/11 kV"
     sub_util = 100.0 * sub_p90_mw / dynamic_limit_mw if dynamic_limit_mw > 0 else 0.0
+    sub_short = "OVERLOAD" if sub_alarm == "CRITICAL_OVERLOAD" else ("WARNING" if sub_alarm == "WARNING" else "OK")
     nodes = [
         {
             "name": bus_name,
-            "x": 300,
-            "y": 170,
+            "x": 360,
+            "y": 175,
             "symbol": "roundRect",
-            "symbolSize": [155, 58],
-            "itemStyle": {"color": _status_color(sub_alarm), "borderWidth": 2, "borderColor": "#ffffff"},
+            "symbolSize": [182, 66],
+            "itemStyle": {"color": _status_color(sub_alarm), "borderWidth": 2, "borderColor": "#FFFFFF"},
             "label": {
                 "show": True,
                 "position": "inside",
-                "color": "#ffffff",
+                "color": "#FFFFFF",
                 "fontWeight": "bold",
-                "formatter": f"BUS ({sub_alarm.replace('_OVERLOAD', '')})\n{sub_p90_mw:.1f}/{dynamic_limit_mw:.1f} MW ({sub_util:.0f}%)",
+                "fontSize": 12,
+                "formatter": f"110/11 kV BUS · {sub_short}\n{sub_p90_mw:.1f} / {dynamic_limit_mw:.1f} MW ({sub_util:.0f}%)",
             },
         }
     ]
     links = []
+    positions = [(95, 42), (625, 42), (655, 175), (95, 308), (625, 308)]
 
-    positions = [
-        (75, 45),
-        (525, 45),
-        (555, 175),
-        (75, 295),
-        (525, 295),
-    ]
     sorted_df = feeder_day_df.sort_values("feeder_id").reset_index(drop=True)
     for i, row in sorted_df.iterrows():
         fid = str(row["feeder_id"])
@@ -165,7 +164,7 @@ def build_feeder_schematic_option(
         util = 100.0 * p90 / lim if lim > 0 else 0.0
         lvl = classify_overload(p90, lim, warn_ratio, 1.00)
         color = _status_color(lvl)
-        crit_tag = " [CRIT]" if int(row["is_critical"]) == 1 else ""
+        crit_tag = " [CRITICAL]" if int(row["is_critical"]) == 1 else ""
         px, py = positions[i % len(positions)]
         short_lvl = "OVERLOAD" if lvl == "OVERLOAD" else ("WARN" if lvl == "WARNING" else "ACTIVE OK")
         width = 8 if lvl == "OVERLOAD" else (5 if lvl == "WARNING" else 3)
@@ -174,13 +173,13 @@ def build_feeder_schematic_option(
             "name": fid,
             "x": px,
             "y": py,
-            "symbol": "rect",
-            "symbolSize": [168, 50],
-            "itemStyle": {"color": color, "borderColor": "#ffffff", "borderWidth": 1.5},
+            "symbol": "roundRect",
+            "symbolSize": [184, 54],
+            "itemStyle": {"color": color, "borderColor": "#FFFFFF", "borderWidth": 1.5},
             "label": {
                 "show": True,
                 "position": "inside",
-                "color": "#ffffff",
+                "color": "#FFFFFF",
                 "fontSize": 11,
                 "formatter": f"{fid}{crit_tag}\n{short_lvl} · {p90:.2f}/{lim:.1f} MW ({util:.0f}%)",
             },
@@ -192,13 +191,12 @@ def build_feeder_schematic_option(
             "label": {"show": True, "formatter": f"{p90:.2f} MW", "fontSize": 10},
         })
 
-    # Dashed blue transfer hints between overloaded feeder and safe neighbor.
     for _, trow in transfer_df.iterrows():
         if trow["transfer_status"] in ("SAFE_TARGET", "PARTIAL") and trow["best_neighbor"]:
             links.append({
                 "source": str(trow["source_feeder"]),
                 "target": str(trow["best_neighbor"]),
-                "lineStyle": {"color": "#1565c0", "width": 2.5, "type": "dashed", "curveness": 0.2},
+                "lineStyle": {"color": COLOR_TRANSFER, "width": 2.5, "type": "dashed", "curveness": 0.22},
                 "label": {"show": True, "formatter": f"shift {trow['needed_transfer_mw']:.2f} MW", "fontSize": 10},
             })
 
@@ -244,7 +242,7 @@ def build_sub_fan_option(df: pd.DataFrame, supply_limit_mw: float, warn_ratio: f
         "dataZoom": [{"type": "inside"}, {"type": "slider"}],
         "series": [
             {**band_base, "encode": {"x": "date", "y": "sub_p10_cal"}},
-            {**band_base, "encode": {"x": "date", "y": "band_width"}, "areaStyle": {"opacity": 0.2}},
+            {**band_base, "encode": {"x": "date", "y": "band_width"}, "areaStyle": {"opacity": 0.18}},
             {
                 "type": "line",
                 "name": "Forecast (P50)",
@@ -260,8 +258,8 @@ def build_sub_fan_option(df: pd.DataFrame, supply_limit_mw: float, warn_ratio: f
                 "markLine": {
                     "symbol": "none",
                     "data": [
-                        {"yAxis": supply_limit_mw, "label": {"formatter": f"Dynamic limit ({supply_limit_mw:.1f} MW)", "position": "insideEndTop"}},
-                        {"yAxis": warn_mw, "label": {"formatter": f"Warn ({warn_mw:.1f} MW)", "position": "insideEndBottom"}},
+                        {"yAxis": supply_limit_mw, "lineStyle": {"color": COLOR_CRIT}, "label": {"formatter": f"Limit ({supply_limit_mw:.1f} MW)", "position": "insideEndTop"}},
+                        {"yAxis": warn_mw, "lineStyle": {"color": COLOR_WARN}, "label": {"formatter": f"Warn ({warn_mw:.1f} MW)", "position": "insideEndBottom"}},
                     ],
                 },
             },
@@ -269,7 +267,7 @@ def build_sub_fan_option(df: pd.DataFrame, supply_limit_mw: float, warn_ratio: f
                 "type": "line",
                 "name": "Sample (last week)",
                 "showSymbol": False,
-                "lineStyle": {"width": 1.0, "type": "dotted"},
+                "lineStyle": {"width": 1.1, "type": "dotted"},
                 "encode": {"x": "date", "y": "sub_sample_lw_mw"},
             },
         ],
@@ -294,8 +292,8 @@ def build_hourly_timeline_option(tl_df: pd.DataFrame, limit_mw: float, warn_rati
                 "markLine": {
                     "symbol": "none",
                     "data": [
-                        {"yAxis": limit_mw, "label": {"formatter": f"Limit ({limit_mw:.1f} MW)"}},
-                        {"yAxis": round(limit_mw * warn_ratio, 2), "label": {"formatter": f"Warn ({limit_mw * warn_ratio:.1f} MW)"}},
+                        {"yAxis": limit_mw, "lineStyle": {"color": COLOR_CRIT}, "label": {"formatter": f"Limit ({limit_mw:.1f} MW)"}},
+                        {"yAxis": round(limit_mw * warn_ratio, 2), "lineStyle": {"color": COLOR_WARN}, "label": {"formatter": f"Warn ({limit_mw * warn_ratio:.1f} MW)"}},
                     ],
                 },
             },
@@ -313,9 +311,9 @@ def build_efficiency_bar_option(comp_df: pd.DataFrame) -> dict:
         "xAxis": {"type": "category"},
         "yAxis": {"type": "value", "name": "MWh"},
         "series": [
-            {"type": "bar", "name": "Unplanned shortage (MWh)", "encode": {"x": "strategy", "y": "unplanned_shortage_mwh"}},
-            {"type": "bar", "name": "Battery used (MWh)", "encode": {"x": "strategy", "y": "planned_battery_mwh"}},
-            {"type": "bar", "name": "Over-committed (MWh)", "encode": {"x": "strategy", "y": "over_committed_mwh"}},
+            {"type": "bar", "name": "Unplanned shortage (MWh)", "itemStyle": {"color": COLOR_CRIT}, "encode": {"x": "strategy", "y": "unplanned_shortage_mwh"}},
+            {"type": "bar", "name": "Battery used (MWh)", "itemStyle": {"color": COLOR_OK}, "encode": {"x": "strategy", "y": "planned_battery_mwh"}},
+            {"type": "bar", "name": "Over-committed (MWh)", "itemStyle": {"color": COLOR_WARN}, "encode": {"x": "strategy", "y": "over_committed_mwh"}},
         ],
     }
 
@@ -326,7 +324,7 @@ def build_error_trace_option(trace_df: pd.DataFrame) -> dict:
         "tooltip": {"trigger": "axis"},
         "dataset": {"source": trace_df[["date", "err_p50_mw", "err_sample_mw"]]},
         "xAxis": {"type": "category", "axisLabel": {"hideOverlap": True}},
-        "yAxis": {"type": "value", "name": "Error (pred - actual MW)"},
+        "yAxis": {"type": "value", "name": "Error (pred − actual MW)"},
         "dataZoom": [{"type": "inside"}, {"type": "slider"}],
         "series": [
             {
@@ -367,7 +365,7 @@ def build_feeder_chart_option(df: pd.DataFrame, safe_limit_mw: float) -> dict:
         "yAxis": {"type": "value", "name": "MW", "scale": True},
         "series": [
             {**band_base, "encode": {"x": "date", "y": "p10_cal"}},
-            {**band_base, "encode": {"x": "date", "y": "band_width"}, "areaStyle": {"opacity": 0.2}},
+            {**band_base, "encode": {"x": "date", "y": "band_width"}, "areaStyle": {"opacity": 0.18}},
             {
                 "type": "line",
                 "name": "Feeder forecast (P50)",
@@ -382,6 +380,7 @@ def build_feeder_chart_option(df: pd.DataFrame, safe_limit_mw: float) -> dict:
                 "encode": {"x": "date", "y": "evening_peak_mw"},
                 "markLine": {
                     "symbol": "none",
+                    "lineStyle": {"color": COLOR_CRIT},
                     "label": {"formatter": f"Safe limit ({safe_limit_mw:.1f} MW)", "position": "insideEndTop"},
                     "data": [{"yAxis": safe_limit_mw}],
                 },
@@ -412,59 +411,37 @@ def reset_controls() -> None:
     st.session_state["use_dynamic_rating"] = True
 
 
-# --- Header + Dynamic Honesty Status ---
-is_syn = int(data["sub_daily"]["is_synthetic"].max()) == 1
-is_assumed = int(data["sub_daily"]["params_assumed"].max()) == 1
-load_label = "SIMULATED" if is_syn else "REAL"
-rating_label = "PLACEHOLDER" if is_assumed else "REAL"
-
-st.title("Substation Pre-Outage Alarm & Forecast Console", icon=":material/electric_bolt:", anchor=False)
-if is_syn or is_assumed:
-    st.warning(
-        f"Loads: **{load_label}** (`is_synthetic = {int(is_syn)}`) | Ratings & electrical proxies: **{rating_label}** "
-        f"(`params_assumed = {int(is_assumed)}`). Drop real KSEB feeder CSVs and `feeder_ratings.csv` into "
-        "`data/raw/substation/` to auto-switch to REAL.",
-        title=f"{load_label} single-substation mode",
-        icon=":material/science:",
-    )
-else:
-    st.success(
-        "Running on **REAL KSEB substation logs** (`is_synthetic = 0`) and **REAL feeder ratings** (`params_assumed = 0`).",
-        title="REAL single-substation operations mode",
-        icon=":material/verified:",
-    )
-
 # --- Sidebar Controls ---
 with st.sidebar:
-    st.header("Substation controls", anchor=False)
+    st.subheader("Substation controls", icon=":material/tune:", anchor=False)
+    all_dates = data["sub_daily"]["date"].tolist()
+    focus_date = st.selectbox("Focus evening date", options=all_dates, index=len(all_dates) - 1, key="focus_date")
     supply_limit_mw = st.slider("Nameplate safe limit (MW)", 12.0, 26.0, DEFAULT_SUPPLY, 0.5, key="sub_supply_limit")
     use_dynamic = st.toggle(
-        "Ambient-adjusted dynamic rating",
+        "Ambient dynamic rating",
         value=True,
         key="use_dynamic_rating",
-        help="Derates rating -1.5%/°C above 30°C and boosts +0.8%/°C below 30°C (simplified proxy).",
+        help="Derates −1.5%/°C above 30°C and boosts +0.8%/°C below 30°C (simplified proxy).",
     )
     battery_max_mw = st.slider("Battery discharge cap (MW)", 0.0, 10.0, DEFAULT_BAT, 0.5, key="sub_battery_mw")
     max_purchase_mw = st.slider("Max short-term purchase (MW)", 0.0, 8.0, DEFAULT_BUY, 0.5, key="sub_purchase_mw")
     warn_pct = st.slider("Pre-outage alarm threshold (%)", 70, 98, DEFAULT_WARN_PCT, 1, key="sub_warn_pct")
-    all_dates = data["sub_daily"]["date"].tolist()
-    focus_date = st.selectbox("Focus evening date", options=all_dates, index=len(all_dates) - 1, key="focus_date")
     st.button("Reset defaults", icon=":material/restart_alt:", on_click=reset_controls, width="stretch")
+    st.caption("Tip: Switch between **Light** and **Dark** mode from the top-right Settings menu.")
 
+# --- Resolve focus-date context & live plans ---
 warn_ratio = warn_pct / 100.0
 coinc_df = data["coincident"]
 c_row_match = coinc_df[coinc_df["date"] == focus_date]
 ambient_temp = float(c_row_match["avg_evening_temp_c"].iloc[0]) if not c_row_match.empty else 30.0
-prev_idx = max(0, all_dates.index(focus_date) - 1)
-prev_date = all_dates[prev_idx]
+prev_date = all_dates[max(0, all_dates.index(focus_date) - 1)]
 p_row_match = coinc_df[coinc_df["date"] == prev_date]
 prev_temp = float(p_row_match["avg_evening_temp_c"].iloc[0]) if not p_row_match.empty else ambient_temp
-
 effective_limit_mw = (
     compute_dynamic_safe_limit(supply_limit_mw, ambient_temp, elec_cfg) if use_dynamic else supply_limit_mw
 )
 
-with st.skeleton(height=110):
+with st.skeleton(height=96):
     daily_all, comp_df = run_live_substation_plans(
         supply_limit_mw=effective_limit_mw,
         battery_max_mw=battery_max_mw,
@@ -475,10 +452,35 @@ with st.skeleton(height=110):
 p90_daily = daily_all[daily_all["strategy"] == "p90_cal"].reset_index(drop=True)
 p50_daily = daily_all[daily_all["strategy"] == "p50"].reset_index(drop=True)
 lw_daily = daily_all[daily_all["strategy"] == "sample_last_week"].reset_index(drop=True)
-
 focus_row = p90_daily[p90_daily["date"] == focus_date].iloc[0]
 focus_feeders = data["feeder_preds"][data["feeder_preds"]["date"] == focus_date].copy()
 focus_transfers = build_safe_transfer_map(focus_feeders, adjacency, warn_ratio)
+
+# --- Clean Header + Status Badges ---
+is_syn = int(data["sub_daily"]["is_synthetic"].max()) == 1
+is_assumed = int(data["sub_daily"]["params_assumed"].max()) == 1
+
+with st.container(horizontal=True, vertical_alignment="center"):
+    st.title("Substation pre-outage alarm console", icon=":material/electric_bolt:", anchor=False)
+with st.container(horizontal=True):
+    st.badge(
+        "SIMULATED loads" if is_syn else "REAL KSEB loads",
+        icon=":material/science:" if is_syn else ":material/verified:",
+        color="orange" if is_syn else "green",
+    )
+    st.badge(
+        "Placeholder ratings & proxies" if is_assumed else "REAL feeder ratings",
+        icon=":material/info:" if is_assumed else ":material/verified_user:",
+        color="orange" if is_assumed else "green",
+    )
+    st.badge(f"Focus: {focus_date}", icon=":material/calendar_today:", color="blue")
+    st.badge("F1_Hospital protected", icon=":material/local_hospital:", color="green")
+
+if is_syn or is_assumed:
+    st.caption(
+        "Drop real KSEB feeder CSVs and `feeder_ratings.csv` into `data/raw/substation/` and run "
+        "`ingest_substation.py` → `feeder_forecast.py` → `substation_plan.py` to auto-switch all badges to **REAL**."
+    )
 
 # --- Navigation ---
 section = st.segmented_control(
@@ -501,22 +503,22 @@ if section == "Alarm & live schematic":
     if alarm == "CRITICAL_OVERLOAD":
         st.error(
             f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) exceeds active limit "
-            f"(`{effective_limit_mw:.1f} MW`). **Action:** {focus_row['recommended_action']}",
-            title="CRITICAL PRE-OUTAGE ALARM",
+            f"(`{effective_limit_mw:.1f} MW`). **Next action:** {focus_row['recommended_action']}",
+            title="Critical pre-outage alarm",
             icon=":material/crisis_alert:",
         )
     elif alarm == "WARNING":
         st.warning(
             f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) crossed {warn_pct}% of "
-            f"`{effective_limit_mw:.1f} MW`. **Action:** {focus_row['recommended_action']}",
-            title="PRE-OUTAGE WARNING",
+            f"`{effective_limit_mw:.1f} MW`. **Next action:** {focus_row['recommended_action']}",
+            title="Pre-outage warning",
             icon=":material/warning:",
         )
     else:
         st.success(
             f"**{focus_date}:** P90 peak (`{focus_row['sub_p90_cal']:.2f} MW`) is safely below {warn_pct}% of "
             f"`{effective_limit_mw:.1f} MW`.",
-            title="NORMAL — NO ALARM",
+            title="Normal — no alarm",
             icon=":material/check_circle:",
         )
 
@@ -524,27 +526,27 @@ if section == "Alarm & live schematic":
     coinc_val = float(c_row_match["coincident_peak_mw"].iloc[0]) if not c_row_match.empty else float("nan")
     div_ratio = float(c_row_match["diversity_ratio"].iloc[0]) if not c_row_match.empty else float("nan")
 
-    with st.container(horizontal=True):
-        st.metric("Active limit (dynamic)", f"{effective_limit_mw:.2f} MW", delta=f"Nameplate {supply_limit_mw:.1f} MW @ {ambient_temp:.1f}°C", delta_color="off", border=True)
-        st.metric("Apparent power (est.)", f"{elec['apparent_mva']:.1f} MVA", delta=f"PF {elec['power_factor']:.2f} | {elec['reactive_mvar']:.1f} MVAR", delta_color="off", border=True)
-        st.metric("Top-oil temp (est.)", f"{elec['est_oil_temp_c']:.1f} °C", delta=f"{elec['thermal_status']} | {elec['est_bus_kv']:.2f} kV", delta_color="off", border=True)
-        st.metric("Simultaneous peak", f"{coinc_val:.2f} MW", delta=f"Diversity {div_ratio:.3f} vs sum", delta_color="off", border=True)
+    with st.grid(4, gap="medium"):
+        st.metric("Active limit (dynamic)", f"{effective_limit_mw:.2f} MW", delta=f"Nameplate {supply_limit_mw:.1f} MW @ {ambient_temp:.1f}°C", delta_color="off", border=True, height="stretch")
+        st.metric("Apparent power (est.)", f"{elec['apparent_mva']:.1f} MVA", delta=f"PF {elec['power_factor']:.2f} · {elec['reactive_mvar']:.1f} MVAR", delta_color="off", border=True, height="stretch")
+        st.metric("Top-oil temp (est.)", f"{elec['est_oil_temp_c']:.1f} °C", delta=f"{elec['thermal_status']} · {elec['est_bus_kv']:.2f} kV", delta_color="off", border=True, height="stretch")
+        st.metric("Simultaneous peak", f"{coinc_val:.2f} MW", delta=f"Diversity {div_ratio:.3f} vs sum", delta_color="off", border=True, height="stretch")
 
     with st.card(
         f"Live feeder-line status schematic — {focus_date}",
         icon=":material/hub:",
-        caption="Solid green = ACTIVE OK | Amber = WARNING (≥ warn %) | Red = OVERLOAD (≥ 100%) | Dashed blue = safe transfer",
+        caption="Green = active OK · Amber = warning (≥ warn %) · Red = overload (≥ 100%) · Dashed blue = safe transfer",
     ):
         st.echarts_chart(
             build_feeder_schematic_option(
                 focus_feeders, focus_transfers, float(focus_row["sub_p90_cal"]), effective_limit_mw, alarm, warn_ratio
             ),
-            height=380,
+            height=390,
             alt=f"Single-line substation feeder status schematic for {focus_date} showing active, warning, and overloading feeders and safe transfer links",
         )
 
     col_tl, col_lt = st.columns([3, 2])
-    with col_tl.card("Hourly evening alarm timeline (18:00–22:00)", icon=":material/schedule:"):
+    with col_tl.card("Hourly evening alarm timeline (18:00–22:00)", icon=":material/schedule:", caption="Pinpoints exact peak hours for battery dispatch"):
         tl_df = build_hourly_evening_timeline(data["hourly_fcst"], focus_date, effective_limit_mw, warn_ratio)
         if tl_df.empty:
             st.info("No hourly timeline available for this date.")
@@ -555,19 +557,22 @@ if section == "Alarm & live schematic":
                 alt=f"Hourly evening alarm timeline from 18:00 to 22:00 on {focus_date} against safe limit",
             )
 
-    with col_lt.card(
-        "Lead-time checkpoints (24h / 6h / 1h)",
-        icon=":material/update:",
-        caption=f"Simulated weather revision ({prev_temp:.1f}°C → {ambient_temp:.1f}°C)",
-    ):
+    with col_lt.card("Lead-time checkpoints (24h / 6h / 1h)", icon=":material/update:", caption=f"Simulated weather shift ({prev_temp:.1f}°C → {ambient_temp:.1f}°C)"):
         lt_df = build_lead_time_alerts(float(focus_row["sub_p90_cal"]), effective_limit_mw, ambient_temp, prev_temp, warn_ratio)
-        st.dataframe(lt_df, hide_index=True, alt="Lead-time checkpoint alerts for 24h, 6h, and 1h before evening peak")
+        st.dataframe(
+            lt_df,
+            hide_index=True,
+            column_config={
+                "lead_time": st.column_config.TextColumn("Lead time"),
+                "adjusted_p90_mw": st.column_config.NumberColumn("Adj. P90 (MW)", format="%.2f"),
+                "util_pct": st.column_config.ProgressColumn("Load %", min_value=0, max_value=130, format="%.1f%%"),
+                "alarm_level": st.column_config.TextColumn("Alarm"),
+                "checkpoint_action": st.column_config.TextColumn("Check"),
+            },
+            alt="Lead-time checkpoint alerts for 24h, 6h, and 1h before evening peak",
+        )
 
-    with st.card(
-        "Substation evening-peak forecast (summed vs simultaneous)",
-        icon=":material/monitoring:",
-        caption="Sum of feeder peaks gives a conservative upper bound; coincident peak avoids false alarms",
-    ):
+    with st.card("Substation evening-peak forecast (55 days)", icon=":material/monitoring:", caption="Sum of feeder peaks (conservative upper bound) with P10–P90 risk range"):
         st.echarts_chart(
             build_sub_fan_option(data["sub_daily"], effective_limit_mw, warn_ratio),
             height=330,
@@ -575,28 +580,51 @@ if section == "Alarm & live schematic":
         )
 
 elif section == "P90 vs P50 vs Sample":
-    st.info(
-        "**P90** minimizes surprise unplanned shortages; **P50** minimizes average MW error and wasted backup; "
-        "**Sample (last week)** is the simple baseline. All values react live to sidebar sliders.",
-        title="Efficiency comparison: P90 vs P50 vs Sample",
-        icon=":material/compare:",
+    st.caption(
+        "**P90** minimizes surprise unplanned shortages · **P50** minimizes average MW error and wasted backup · "
+        "**Sample (last week)** is the simple baseline. Move sidebar sliders to test live."
     )
-    with st.card("Shortage, battery use & over-committed reserve (MWh)", icon=":material/bar_chart:"):
+    c_p90 = comp_df[comp_df["strategy"] == "p90_cal"].iloc[0]
+    c_p50 = comp_df[comp_df["strategy"] == "p50"].iloc[0]
+    c_lw = comp_df[comp_df["strategy"] == "sample_last_week"].iloc[0]
+
+    with st.grid(4, gap="medium"):
+        st.metric("P90 unplanned days", f"{int(c_p90['days_unplanned_shortage'])} / {int(c_p90['days'])}", delta=f"vs {int(c_lw['days_unplanned_shortage'])} sample", delta_color="off", border=True, height="stretch")
+        st.metric("P50 MAE", f"{c_p50['mae_mw']:.3f} MW", delta=f"vs {c_lw['mae_mw']:.3f} MW sample", delta_color="off", border=True, height="stretch")
+        st.metric("P50 over-committed", f"{c_p50['over_committed_mwh']:.1f} MWh", delta=f"vs {c_p90['over_committed_mwh']:.1f} MWh P90", delta_color="off", border=True, height="stretch")
+        st.metric("P90 est. total cost", f"₹ {c_p90['total_cost_inr']:,.0f}", delta=f"vs ₹ {c_lw['total_cost_inr']:,.0f} sample", delta_color="off", border=True, height="stretch")
+
+    with st.card("Shortage, battery use & over-committed reserve (MWh)", icon=":material/bar_chart:", caption=f"Active limit {effective_limit_mw:.1f} MW · Battery {battery_max_mw:.1f} MW · Purchase {max_purchase_mw:.1f} MW"):
         st.echarts_chart(
             build_efficiency_bar_option(comp_df),
             height=350,
             alt="Grouped bar comparison of unplanned shortage, battery used, and over-committed MWh for sample, P50, and P90",
         )
-    with st.card("Full efficiency scorecard", icon=":material/table_chart:"):
+
+    with st.card("Full efficiency scorecard", icon=":material/table_chart:", caption="Estimated costs use placeholder tariffs in config.yaml"):
         st.dataframe(
             comp_df,
             hide_index=True,
             column_config={
-                "is_synthetic": None,
-                "params_assumed": None,
+                "strategy": st.column_config.TextColumn("Strategy"),
+                "days": st.column_config.NumberColumn("Days", format="%d"),
+                "mae_mw": st.column_config.NumberColumn("MAE (MW)", format="%.3f"),
+                "rmse_mw": st.column_config.NumberColumn("RMSE (MW)", format="%.3f"),
+                "bias_mw": st.column_config.NumberColumn("Bias (MW)", format="%+.3f"),
+                "wape_pct": st.column_config.NumberColumn("WAPE (%)", format="%.2f%%"),
+                "days_actual_over_limit": st.column_config.NumberColumn("Days > limit", format="%d"),
+                "days_unplanned_shortage": st.column_config.NumberColumn("Unplanned days", format="%d"),
+                "days_announced_cut": st.column_config.NumberColumn("Announced days", format="%d"),
+                "planned_battery_mwh": st.column_config.NumberColumn("Battery (MWh)", format="%.1f"),
+                "planned_purchase_mwh": st.column_config.NumberColumn("Purchase (MWh)", format="%.1f"),
+                "announced_cut_mwh": st.column_config.NumberColumn("Announced (MWh)", format="%.1f"),
+                "unplanned_shortage_mwh": st.column_config.NumberColumn("Unplanned (MWh)", format="%.1f"),
+                "over_committed_mwh": st.column_config.NumberColumn("Over-committed (MWh)", format="%.1f"),
                 "planned_cost_inr": st.column_config.NumberColumn("Planned (₹)", format="%,.0f"),
                 "unplanned_penalty_inr": st.column_config.NumberColumn("Penalty (₹)", format="%,.0f"),
                 "total_cost_inr": st.column_config.NumberColumn("Total est. (₹)", format="%,.0f"),
+                "is_synthetic": None,
+                "params_assumed": None,
             },
             alt="Substation efficiency comparison scorecard for sample last week, P50, and P90",
         )
@@ -611,37 +639,44 @@ elif section == "Action plan & handover":
     )
     act_df = p90_daily if alarm_filter == "All" else p90_daily[p90_daily["alarm_level"] == alarm_filter]
 
-    with st.card("Day-ahead shift brief (P90 plan)", icon=":material/checklist:") as acard:
+    with st.card("Day-ahead shift brief (P90 plan)", icon=":material/checklist:", caption=f"{len(act_df)} days shown · Critical feeders always protected") as acard:
         acard.header_extras.download_button(
-            "Download shift brief CSV",
+            "Download CSV",
             data=act_df.to_csv(index=False).encode("utf-8"),
             file_name="substation_shift_brief.csv",
             mime="text/csv",
             icon=":material/download:",
         )
         st.dataframe(
-            act_df[
-                ["date", "alarm_level", "sub_p90_cal", "planned_battery_mw", "planned_purchase_mw", "announced_cut_mw", "recommended_action"]
-            ],
+            act_df[["date", "alarm_level", "sub_p90_cal", "planned_battery_mw", "planned_purchase_mw", "announced_cut_mw", "recommended_action"]],
             hide_index=True,
+            column_config={
+                "date": st.column_config.TextColumn("Date"),
+                "alarm_level": st.column_config.TextColumn("Alarm"),
+                "sub_p90_cal": st.column_config.NumberColumn("P90 (MW)", format="%.2f"),
+                "planned_battery_mw": st.column_config.NumberColumn("Battery (MW)", format="%.2f"),
+                "planned_purchase_mw": st.column_config.NumberColumn("Purchase (MW)", format="%.2f"),
+                "announced_cut_mw": st.column_config.NumberColumn("Announced cut (MW)", format="%.2f"),
+                "recommended_action": st.column_config.TextColumn("Operator guidance", width="large"),
+            },
             alt="Substation day-ahead operator action plan with alarm levels and plain-English guidance",
         )
 
-    with st.card("Shift handover & alarm acknowledgement log", icon=":material/assignment_turned_in:"):
+    with st.card("Shift handover & alarm acknowledgement log", icon=":material/assignment_turned_in:", caption=f"Logging against focus date: {focus_date}"):
         with st.form("shift_handover_form", clear_on_submit=True):
-            c1, c2, c3 = st.columns(3)
+            c1, c2, c3 = st.columns(3, vertical_alignment="bottom")
             shift_val = c1.selectbox("Shift", ["Morning (06–14)", "Afternoon (14–22)", "Night (22–06)"])
             operator_val = c2.text_input("Operator name", placeholder="e.g., AE Nair")
-            ack_val = c3.checkbox("Alarm acknowledged for focus date", value=True)
+            ack_val = c3.checkbox("Alarm acknowledged", value=True)
             note_val = st.text_input("Handover note", placeholder="e.g., Battery pre-charged to 95%, informed section officer.")
-            submitted = st.form_submit_button("Save handover entry", icon=":material/save:")
-            if submitted:
+            if st.form_submit_button("Save handover entry", icon=":material/save:", type="primary"):
                 append_shift_log(shift_log_path, focus_date, shift_val, operator_val, str(focus_row["alarm_level"]), ack_val, note_val)
+                st.toast(f"Saved handover log for {focus_date}", icon=":material/check_circle:")
                 st.success(f"Saved handover acknowledgement for {focus_date}.")
 
         log_df = load_shift_log(shift_log_path)
         if log_df.empty:
-            st.info("No shift handover entries logged yet.")
+            st.caption("No shift handover entries logged yet.")
         else:
             st.dataframe(log_df, hide_index=True, alt="Persistent shift handover and alarm acknowledgement log")
 
@@ -649,9 +684,22 @@ elif section == "Feeders & transfers":
     with st.card(
         f"Feeder-to-feeder safe transfer check — {focus_date}",
         icon=":material/swap_horiz:",
-        caption="Recommends only adjacent neighbors with spare P90 room below their warning limit",
+        caption="Recommends only adjacent neighbors with spare P90 headroom below their warning threshold",
     ):
-        st.dataframe(focus_transfers, hide_index=True, alt="Adjacent feeder safe load-transfer compatibility check")
+        st.dataframe(
+            focus_transfers,
+            hide_index=True,
+            column_config={
+                "source_feeder": st.column_config.TextColumn("Feeder"),
+                "is_critical": st.column_config.CheckboxColumn("Critical"),
+                "needed_transfer_mw": st.column_config.NumberColumn("Need shift (MW)", format="%.2f"),
+                "best_neighbor": st.column_config.TextColumn("Safe neighbor"),
+                "neighbor_safe_room_mw": st.column_config.NumberColumn("Neighbor room (MW)", format="%.2f"),
+                "transfer_status": st.column_config.TextColumn("Status"),
+                "recommendation": st.column_config.TextColumn("Guidance", width="large"),
+            },
+            alt="Adjacent feeder safe load-transfer compatibility check",
+        )
 
     feeders = sorted(data["feeder_preds"]["feeder_id"].unique().tolist())
     selected_feeder = st.segmented_control("Select feeder", options=feeders, default=feeders[0], required=True, key="selected_feeder")
@@ -674,9 +722,15 @@ elif section == "Feeders & transfers":
     f_df["recommended_transfer_mw"] = [m[1] for m in live_margins]
     f_df["warning_level"] = [classify_overload(float(v), safe_lim, warn_ratio, 1.00) for v in f_df["p90_cal"]]
 
-    with st.card(f"{selected_feeder} — evening peak vs safe limit", icon=":material/cable:") as fcard:
+    with st.grid(4, gap="medium"):
+        st.metric("Max P90 peak", f"{f_df['p90_cal'].max():.2f} MW", delta=f"Limit {safe_lim:.1f} MW", delta_color="off", border=True, height="stretch")
+        st.metric("Min P90 headroom", f"{f_df['headroom_p90_mw'].min():+.2f} MW", delta="Negative = overload", delta_color="off", border=True, height="stretch")
+        st.metric("Warning / overload days", f"{int((f_df['warning_level'] == 'WARNING').sum())} / {int((f_df['warning_level'] == 'OVERLOAD').sum())}", delta=f"Warn ≥ {warn_pct}%", delta_color="off", border=True, height="stretch")
+        st.metric("Peak transfer needed", f"{f_df['recommended_transfer_mw'].max():.2f} MW", delta="To stay under warn %", delta_color="off", border=True, height="stretch")
+
+    with st.card(f"{selected_feeder} — evening peak vs safe limit", icon=":material/cable:", caption=f"Rating source: {f_df['rating_source'].iloc[0]}") as fcard:
         fcard.header_extras.download_button(
-            "Download feeder brief CSV",
+            "Download CSV",
             data=f_df.to_csv(index=False).encode("utf-8"),
             file_name=f"{selected_feeder}_overload_brief.csv",
             mime="text/csv",
@@ -688,7 +742,27 @@ elif section == "Feeders & transfers":
             alt=f"Evening peak forecast with P10 to P90 range for {selected_feeder} against {safe_lim:.1f} MW safe limit",
         )
 
-    st.dataframe(data["feeder_metrics"], hide_index=True, alt="Per-feeder accuracy metrics comparing last week and LightGBM")
+    with st.card("Per-feeder forecast accuracy", icon=":material/compare:"):
+        st.dataframe(
+            data["feeder_metrics"],
+            hide_index=True,
+            column_config={
+                "feeder_id": st.column_config.TextColumn("Feeder"),
+                "is_critical": st.column_config.CheckboxColumn("Critical"),
+                "model": st.column_config.TextColumn("Model"),
+                "mae_mw": st.column_config.NumberColumn("MAE (MW)", format="%.3f"),
+                "rmse_mw": st.column_config.NumberColumn("RMSE (MW)", format="%.3f"),
+                "bias_mw": st.column_config.NumberColumn("Bias (MW)", format="%+.3f"),
+                "wape_pct": st.column_config.NumberColumn("WAPE (%)", format="%.2f%%"),
+                "cal_cov_pct": st.column_config.NumberColumn("Cal cov (%)", format="%.1f%%"),
+                "warning_days": st.column_config.NumberColumn("Warn", format="%d"),
+                "overload_days": st.column_config.NumberColumn("Overload", format="%d"),
+                "n_hours": None,
+                "is_synthetic": None,
+                "params_assumed": None,
+            },
+            alt="Per-feeder accuracy metrics comparing last week and LightGBM",
+        )
 
 else:
     trace_df = pd.DataFrame({
@@ -707,26 +781,32 @@ else:
         np.where(trace_df["err_p50_mw"] < 0, "Under-forecast (shortage risk)", "Over-forecast (safe side)"),
     )
 
-    with st.card("Forecast error trace (pred − actual MW)", icon=":material/troubleshoot:"):
+    with st.card("Forecast error trace (pred − actual MW)", icon=":material/troubleshoot:", caption="Below zero = under-forecast (surprise deficit risk) · Above zero = over-forecast (safe side)"):
         st.echarts_chart(
             build_error_trace_option(trace_df),
             height=330,
             alt="Daily residual error trace comparing P50 forecast error and sample last week error in MW",
         )
 
-    with st.card("Worst-miss days to investigate", icon=":material/bug_report:"):
+    col_wm, col_out = st.columns([3, 2])
+    with col_wm.card("Worst-miss days to investigate", icon=":material/bug_report:"):
         worst = trace_df.sort_values("abs_err_p50", ascending=False).head(15)
         st.dataframe(
             worst[["date", "actual_mw", "p50_mw", "sample_mw", "err_p50_mw", "err_sample_mw", "diagnosis"]],
             hide_index=True,
+            column_config={
+                "date": st.column_config.TextColumn("Date"),
+                "actual_mw": st.column_config.NumberColumn("Actual (MW)", format="%.2f"),
+                "p50_mw": st.column_config.NumberColumn("P50 (MW)", format="%.2f"),
+                "sample_mw": st.column_config.NumberColumn("Sample (MW)", format="%.2f"),
+                "err_p50_mw": st.column_config.NumberColumn("P50 err (MW)", format="%+.2f"),
+                "err_sample_mw": st.column_config.NumberColumn("Sample err (MW)", format="%+.2f"),
+                "diagnosis": st.column_config.TextColumn("Hint"),
+            },
             alt="Top 15 largest substation forecast errors with diagnostic hints",
         )
 
-    with st.card(
-        "Outage / fault classification log",
-        icon=":material/report_problem:",
-        caption="Probable class tagged from load/hour only — never invents unlogged field causes",
-    ):
+    with col_out.card("Outage / fault classification log", icon=":material/report_problem:", caption="Probable class only — never invents unlogged field causes"):
         outages_df = classify_outage_events(data["hourly_sub"], ov_cfg["safe_limits_mw"])
         if outages_df.empty:
             st.success("No outage events logged in the current dataset.")
@@ -734,7 +814,7 @@ else:
             st.dataframe(outages_df, hide_index=True, alt="Classified substation outage and trip history log")
 
     if not data["feeder_audit"].empty:
-        aud_exp = st.expander("Substation data-quality audit (missing hours, outages, outliers)", on_change="rerun")
+        aud_exp = st.expander("Substation data-quality audit (missing hours, outages, outliers)", icon=":material/fact_check:", on_change="rerun")
         if aud_exp.open:
             with aud_exp:
                 st.dataframe(data["feeder_audit"], hide_index=True, alt="Data quality audit per feeder covering missing hours, outages, and outliers")

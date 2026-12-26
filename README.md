@@ -1,15 +1,19 @@
 # LoadForecaster
 
-Python research project modeling Kerala's (KSEB) evening peak electricity demand (6–11 pm) across 5 feeders:
+Decision-support and pre-outage alarm software for **KSEB evening-peak demand (6–11 pm)**.
 
-1. **Synthetic data (`src/make_data.py`)** — 1 year of hourly substation data (`is_synthetic=1`, 1 critical hospital feeder `F1_Hospital`, summer cooling effects, rooftop solar dip, labeled outages).
-2. **Baseline benchmarks (`src/baseline.py`)** — chronological `70/15/15` split comparing `naive_24h`, `seasonal_naive_168h`, and training-only `profile_mean`.
-3. **Quantile ML forecasting (`src/forecast.py`)** — `LightGBM` (`q10`, `q50`, `q90`) + validation-set CQR interval calibration.
-4. **LP dispatch (`src/optimize.py`)** — `PuLP` (CBC) cost-minimizing hourly dispatch: `battery → power purchase → load shedding`.
-5. **Fair weekly scheduling (`src/schedule.py`)** — rotates any unavoidable cuts across non-critical feeders weekly (`F1_Hospital` is never cut).
-6. **Dashboard (`app.py`)** — interactive Streamlit dashboard with live what-if sliders.
-
-> **Status:** Tested on **synthetic placeholder data only** (`is_synthetic=1`). Do not treat metrics as real-world KSEB accuracy until real substation CSVs are placed in `data/raw/`.
+## Current Architecture (Two Strictly Separate Tracks)
+- **Primary app (`app.py`) — Single-Substation Operations & Pre-Outage Alarm Console:**
+  - Graphic single-line feeder-line schematic (active / warning / overloading + safe transfer hints)
+  - Hourly evening alarm timeline (`18:00–22:00`), simultaneous (coincident) vs summed transformer peak, and diversity ratio
+  - Ambient-adjusted dynamic transformer rating + electrical/thermal proxies (`MVA`, `MVAR`, `kV`, top-oil `°C`)
+  - Lead-time checkpoints (`24h / 6h / 1h`), **`P90` vs `P50` vs `Sample (last week)`** efficiency comparison, and operator shift handover log
+  - Feeder-to-feeder safe transfer checker, residual error trace, outage/fault classification log, and data-quality audit
+  - *Honesty status:* **SIMULATED** (`is_synthetic = 1`, `params_assumed = 1`) until real KSEB feeder CSVs and `feeder_ratings.csv` are dropped into `data/raw/substation/`.
+- **Statewide Kerala Track (`data/processed/statewide/` — kept separate):**
+  - **REAL** Grid-India daily PSP demand (`2,844` days, `2018–2026`), Open-Meteo `prev_day1` day-ahead forecast weather, Kerala holidays (`145` days), CEA Kerala hydro reservoirs (`IDAMALAYAR`, `IDUKKI`, `SABRIGRI`), and NLDC all-India forecast error benchmark.
+  - Statewide `LightGBM` relative-quantile model: **`149.22 MW` MAE (`-48.0%` vs last week)** on `271` real 2026 test days, paired with sourced BESS/DEEP/IEX planning comparison.
+- **Left for later (per `PLAN.md`):** feeder cut scheduling (`src/schedule.py` archived), 15-minute forecasting, full policy simulator, separate rooftop solar model.
 
 ## Setup & Run (Windows PowerShell)
 
@@ -17,19 +21,26 @@ Python research project modeling Kerala's (KSEB) evening peak electricity demand
 python -m venv .venv
 .\.venv\Scripts\pip.exe install -r requirements.txt
 
+# 1. Substation track (auto-switches from SIMULATED to REAL if data\raw\substation\ has CSVs)
 .\.venv\Scripts\python.exe src\make_data.py
+.\.venv\Scripts\python.exe src\ingest_substation.py
 .\.venv\Scripts\python.exe src\baseline.py
 .\.venv\Scripts\python.exe src\forecast.py
-.\.venv\Scripts\python.exe src\optimize.py
-.\.venv\Scripts\python.exe src\schedule.py
+.\.venv\Scripts\python.exe src\feeder_forecast.py
+.\.venv\Scripts\python.exe src\substation_plan.py
 
+# 2. Launch the Substation Operations Console (Light + Dark mode toggle in Settings)
 .\.venv\Scripts\streamlit.exe run app.py
+
+# 3. Verify all 25 unit tests
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-All grid, battery, cost, split, and model parameters live in `config.yaml`.
-To stress-test power purchase and fair feeder rotation from the CLI without editing `config.yaml`:
+### Real KSEB Substation Handoff
+1. Place real feeder CSVs (and optional `feeder_ratings.csv` with `feeder_id,safe_limit_mw,is_critical,rating_source`) in `data\raw\substation\` (read-only, gitignored).
+2. Run `src\ingest_substation.py --unit kW` *(or `MW`)* → `src\feeder_forecast.py` → `src\substation_plan.py`.
+3. Refresh `app.py` — all honesty banners automatically switch from **`SIMULATED`** to **`REAL`**.
 
-```powershell
-.\.venv\Scripts\python.exe src\optimize.py --supply-limit 15.0 --output data\processed\stress_dispatch.csv
-.\.venv\Scripts\python.exe src\schedule.py --dispatch data\processed\stress_dispatch.csv
-```
+## Claims Policy
+- **Allowed:** reduces unplanned cuts, improves purchase timing, enables announced schedules.
+- **Avoid:** "reduces load shedding" or claiming real-world KSEB accuracy on simulated data.
