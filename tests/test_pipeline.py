@@ -149,7 +149,7 @@ class TestLoadForecasterMilestone1(unittest.TestCase):
     def test_repo_has_no_raw_data_or_secrets(self) -> None:
         """data/raw must contain no raw datasets, and .gitignore must protect secrets and raw files."""
         raw_dir = PROJECT_ROOT / "data" / "raw"
-        raw_files = [p.name for p in raw_dir.iterdir() if p.name != ".gitkeep"]
+        raw_files = [str(p.relative_to(raw_dir)) for p in raw_dir.rglob("*") if p.is_file() and p.name != ".gitkeep"]
         self.assertEqual(raw_files, [], f"Unexpected files in data/raw: {raw_files}")
 
         gitignore = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")

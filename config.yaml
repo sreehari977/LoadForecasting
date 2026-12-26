@@ -12,6 +12,40 @@ paths:
   dispatch_plan_csv: "data/processed/dispatch_plan.csv"
   feeder_schedule_csv: "data/processed/feeder_schedule.csv"
   feeder_fairness_csv: "data/processed/feeder_fairness_summary.csv"
+  raw_grid_india_dir: "data/raw/grid_india"
+  kerala_daily_psp_csv: "data/processed/statewide/kerala_daily_psp.csv"
+  failed_days_log_csv: "data/processed/statewide/failed_days_log.csv"
+  statewide_weather_csv: "data/processed/statewide/kerala_weather_daily.csv"
+  statewide_holidays_csv: "data/processed/statewide/kerala_holidays_review.csv"
+  statewide_weather_calendar_csv: "data/processed/statewide/kerala_weather_calendar.csv"
+  statewide_forecast_preds_csv: "data/processed/statewide/statewide_forecast_predictions.csv"
+  statewide_forecast_metrics_csv: "data/processed/statewide/statewide_forecast_metrics.csv"
+
+statewide:
+  # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)
+  start_date: "2022-01-01"
+  end_date: null # null = up to today when running intake
+  target_state_aliases: ["kerala", "kl"]
+  publication_time_note: "Verify actual report publish time (IST) from downloaded Grid-India headers."
+  # Milestone 3: REAL forecast weather (Open-Meteo Previous Model Runs) + Kerala holidays
+  weather_api_url: "https://previous-runs-api.open-meteo.com/v1/forecast"
+  weather_archive_url: "https://archive-api.open-meteo.com/v1/archive"
+  weather_timezone: "Asia/Kolkata"
+  weather_cities:
+    - name: "Thiruvananthapuram"
+      lat: 8.5241
+      lon: 76.9366
+    - name: "Kochi"
+      lat: 9.9312
+      lon: 76.2673
+    - name: "Kozhikode"
+      lat: 11.2588
+      lon: 75.7804
+  holiday_country: "IN"
+  holiday_subdiv: "KL"
+  # Milestone 4 & 5: Daily statewide forecasting settings
+  issue_lag_days: 1 # Set to 2 if Grid-India report publishes after midnight forecast cutoff
+  recent_avg_window_days: 14
 
 forecasting:
   # Chronological split fractions (must sum to 1.0); shared with Step 3.

@@ -1,0 +1,146 @@
+date,year,holiday_name,day_of_week,season,checked_by_hand,is_synthetic
+2022-01-02,2022,Mannam's Jayanti,6,winter,,0
+2022-01-26,2022,Republic Day,2,winter,,0
+2022-03-01,2022,Maha Shivaratri,1,summer,,0
+2022-03-18,2022,Holi,4,summer,,0
+2022-04-14,2022,Dr. B. R. Ambedkar's Jayanti; Mahavir Jayanti; Maundy Thursday,3,summer,,0
+2022-04-15,2022,Good Friday; Vishu,4,summer,,0
+2022-04-17,2022,Easter Sunday,6,summer,,0
+2022-05-01,2022,May Day,6,summer,,0
+2022-05-03,2022,Id-ul-Fitr,1,summer,,0
+2022-05-16,2022,Buddha Purnima,0,summer,,0
+2022-07-10,2022,Id-ul-Zuha (Bakrid),6,sw_monsoon,,0
+2022-07-28,2022,Karkadaka Vavu,3,sw_monsoon,,0
+2022-08-09,2022,Muharram,1,sw_monsoon,,0
+2022-08-15,2022,Independence Day,0,sw_monsoon,,0
+2022-08-19,2022,Janmashtami (Vaishnava),4,sw_monsoon,,0
+2022-08-28,2022,Ayyankali's Jayanti,6,sw_monsoon,,0
+2022-09-07,2022,Onam (Day 1),2,sw_monsoon,,0
+2022-09-08,2022,Onam (Day 2),3,sw_monsoon,,0
+2022-09-09,2022,Onam (Day 3),4,sw_monsoon,,0
+2022-09-10,2022,Onam (Day 4); Shri Narayana Guru's Jayanti,5,sw_monsoon,,0
+2022-09-21,2022,Shri Narayana Guru's Death Anniversary,2,sw_monsoon,,0
+2022-10-02,2022,Mahatma Gandhi's Jayanti,6,ne_monsoon,,0
+2022-10-04,2022,Mahanavami,1,ne_monsoon,,0
+2022-10-05,2022,Vijayadashami,2,ne_monsoon,,0
+2022-10-09,2022,Milad-un-Nabi,6,ne_monsoon,,0
+2022-10-24,2022,Diwali (Deepavali),0,ne_monsoon,,0
+2022-11-08,2022,Guru Nanak's Jayanti,1,ne_monsoon,,0
+2022-12-25,2022,Christmas,6,winter,,0
+2023-01-02,2023,Mannam's Jayanti,0,winter,,0
+2023-01-26,2023,Republic Day,3,winter,,0
+2023-03-08,2023,Holi,2,summer,,0
+2023-03-30,2023,Ram Navami,3,summer,,0
+2023-04-04,2023,Mahavir Jayanti,1,summer,,0
+2023-04-06,2023,Maundy Thursday,3,summer,,0
+2023-04-07,2023,Good Friday,4,summer,,0
+2023-04-09,2023,Easter Sunday,6,summer,,0
+2023-04-14,2023,Dr. B. R. Ambedkar's Jayanti,4,summer,,0
+2023-04-15,2023,Vishu,5,summer,,0
+2023-04-22,2023,Id-ul-Fitr,5,summer,,0
+2023-05-01,2023,May Day,0,summer,,0
+2023-05-05,2023,Buddha Purnima,4,summer,,0
+2023-06-29,2023,Id-ul-Zuha (Bakrid),3,sw_monsoon,,0
+2023-07-17,2023,Karkadaka Vavu,0,sw_monsoon,,0
+2023-07-29,2023,Muharram,5,sw_monsoon,,0
+2023-08-15,2023,Independence Day,1,sw_monsoon,,0
+2023-08-28,2023,Ayyankali's Jayanti; Onam (Day 1),0,sw_monsoon,,0
+2023-08-29,2023,Onam (Day 2),1,sw_monsoon,,0
+2023-08-30,2023,Onam (Day 3),2,sw_monsoon,,0
+2023-08-31,2023,Onam (Day 4); Shri Narayana Guru's Jayanti,3,sw_monsoon,,0
+2023-09-07,2023,Janmashtami (Vaishnava),3,sw_monsoon,,0
+2023-09-21,2023,Shri Narayana Guru's Death Anniversary,3,sw_monsoon,,0
+2023-09-28,2023,Milad-un-Nabi,3,sw_monsoon,,0
+2023-10-02,2023,Mahatma Gandhi's Jayanti,0,ne_monsoon,,0
+2023-10-23,2023,Mahanavami,0,ne_monsoon,,0
+2023-10-24,2023,Vijayadashami,1,ne_monsoon,,0
+2023-11-12,2023,Diwali (Deepavali),6,ne_monsoon,,0
+2023-11-27,2023,Guru Nanak's Jayanti,0,ne_monsoon,,0
+2023-12-25,2023,Christmas,0,winter,,0
+2024-01-02,2024,Mannam's Jayanti,1,winter,,0
+2024-01-26,2024,Republic Day,4,winter,,0
+2024-03-25,2024,Holi,0,summer,,0
+2024-03-28,2024,Maundy Thursday,3,summer,,0
+2024-03-29,2024,Good Friday,4,summer,,0
+2024-03-31,2024,Easter Sunday,6,summer,,0
+2024-04-11,2024,Id-ul-Fitr,3,summer,,0
+2024-04-14,2024,Dr. B. R. Ambedkar's Jayanti; Vishu,6,summer,,0
+2024-04-17,2024,Ram Navami,2,summer,,0
+2024-04-21,2024,Mahavir Jayanti,6,summer,,0
+2024-05-01,2024,May Day,2,summer,,0
+2024-05-23,2024,Buddha Purnima,3,summer,,0
+2024-06-17,2024,Id-ul-Zuha (Bakrid),0,sw_monsoon,,0
+2024-07-17,2024,Muharram,2,sw_monsoon,,0
+2024-08-03,2024,Karkadaka Vavu,5,sw_monsoon,,0
+2024-08-15,2024,Independence Day,3,sw_monsoon,,0
+2024-08-20,2024,Shri Narayana Guru's Jayanti,1,sw_monsoon,,0
+2024-08-26,2024,Janmashtami (Vaishnava),0,sw_monsoon,,0
+2024-08-28,2024,Ayyankali's Jayanti,2,sw_monsoon,,0
+2024-09-14,2024,Onam (Day 1),5,sw_monsoon,,0
+2024-09-15,2024,Onam (Day 2),6,sw_monsoon,,0
+2024-09-16,2024,Milad-un-Nabi; Onam (Day 3),0,sw_monsoon,,0
+2024-09-17,2024,Onam (Day 4),1,sw_monsoon,,0
+2024-09-21,2024,Shri Narayana Guru's Death Anniversary,5,sw_monsoon,,0
+2024-10-02,2024,Mahatma Gandhi's Jayanti,2,ne_monsoon,,0
+2024-10-11,2024,Mahanavami,4,ne_monsoon,,0
+2024-10-12,2024,Vijayadashami,5,ne_monsoon,,0
+2024-10-31,2024,Diwali (Deepavali),3,ne_monsoon,,0
+2024-11-15,2024,Guru Nanak's Jayanti,4,ne_monsoon,,0
+2024-12-25,2024,Christmas,2,winter,,0
+2025-01-02,2025,Mannam's Jayanti,3,winter,,0
+2025-01-26,2025,Republic Day,6,winter,,0
+2025-02-26,2025,Maha Shivaratri,2,winter,,0
+2025-03-14,2025,Holi,4,summer,,0
+2025-03-31,2025,Id-ul-Fitr,0,summer,,0
+2025-04-10,2025,Mahavir Jayanti,3,summer,,0
+2025-04-14,2025,Dr. B. R. Ambedkar's Jayanti; Vishu,0,summer,,0
+2025-04-17,2025,Maundy Thursday,3,summer,,0
+2025-04-18,2025,Good Friday,4,summer,,0
+2025-04-20,2025,Easter Sunday,6,summer,,0
+2025-05-01,2025,May Day,3,summer,,0
+2025-05-12,2025,Buddha Purnima,0,summer,,0
+2025-06-07,2025,Id-ul-Zuha (Bakrid),5,sw_monsoon,,0
+2025-07-06,2025,Muharram,6,sw_monsoon,,0
+2025-07-24,2025,Karkadaka Vavu,3,sw_monsoon,,0
+2025-08-15,2025,Independence Day,4,sw_monsoon,,0
+2025-08-16,2025,Janmashtami (Vaishnava),5,sw_monsoon,,0
+2025-08-28,2025,Ayyankali's Jayanti,3,sw_monsoon,,0
+2025-09-04,2025,Onam (Day 1),3,sw_monsoon,,0
+2025-09-05,2025,Milad-un-Nabi; Onam (Day 2),4,sw_monsoon,,0
+2025-09-06,2025,Onam (Day 3),5,sw_monsoon,,0
+2025-09-07,2025,Onam (Day 4); Shri Narayana Guru's Jayanti,6,sw_monsoon,,0
+2025-09-21,2025,Shri Narayana Guru's Death Anniversary,6,sw_monsoon,,0
+2025-10-01,2025,Mahanavami,2,ne_monsoon,,0
+2025-10-02,2025,Mahatma Gandhi's Jayanti; Vijayadashami,3,ne_monsoon,,0
+2025-10-20,2025,Diwali (Deepavali),0,ne_monsoon,,0
+2025-11-05,2025,Guru Nanak's Jayanti,2,ne_monsoon,,0
+2025-12-25,2025,Christmas,3,winter,,0
+2026-01-02,2026,Mannam's Jayanti,4,winter,,0
+2026-01-26,2026,Republic Day,0,winter,,0
+2026-03-04,2026,Holi,2,summer,,0
+2026-03-21,2026,Id-ul-Fitr,5,summer,,0
+2026-03-26,2026,Ram Navami,3,summer,,0
+2026-03-31,2026,Mahavir Jayanti,1,summer,,0
+2026-04-02,2026,Maundy Thursday,3,summer,,0
+2026-04-03,2026,Good Friday,4,summer,,0
+2026-04-05,2026,Easter Sunday,6,summer,,0
+2026-04-09,2026,Kerala Assembly Election Day,3,summer,,0
+2026-04-14,2026,Dr. B. R. Ambedkar's Jayanti,1,summer,,0
+2026-04-15,2026,Vishu,2,summer,,0
+2026-05-01,2026,Buddha Purnima; May Day,4,summer,,0
+2026-05-27,2026,Id-ul-Zuha (Bakrid),2,summer,,0
+2026-06-26,2026,Muharram,4,sw_monsoon,,0
+2026-08-12,2026,Karkadaka Vavu,2,sw_monsoon,,0
+2026-08-15,2026,Independence Day,5,sw_monsoon,,0
+2026-08-25,2026,Onam (Day 1),1,sw_monsoon,,0
+2026-08-26,2026,Milad-un-Nabi; Onam (Day 2),2,sw_monsoon,,0
+2026-08-27,2026,Onam (Day 3),3,sw_monsoon,,0
+2026-08-28,2026,Ayyankali's Jayanti; Onam (Day 4); Shri Narayana Guru's Jayanti,4,sw_monsoon,,0
+2026-09-04,2026,Janmashtami (Vaishnava),4,sw_monsoon,,0
+2026-09-21,2026,Shri Narayana Guru's Death Anniversary,0,sw_monsoon,,0
+2026-10-02,2026,Mahatma Gandhi's Jayanti,4,ne_monsoon,,0
+2026-10-20,2026,Mahanavami,1,ne_monsoon,,0
+2026-10-21,2026,Vijayadashami,2,ne_monsoon,,0
+2026-11-08,2026,Diwali (Deepavali),6,ne_monsoon,,0
+2026-11-24,2026,Guru Nanak's Jayanti,1,ne_monsoon,,0
+2026-12-25,2026,Christmas,4,winter,,0
