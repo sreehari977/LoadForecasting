@@ -22,6 +22,9 @@ paths:
   statewide_forecast_metrics_csv: "data/processed/statewide/statewide_forecast_metrics.csv"
   statewide_plan_daily_csv: "data/processed/statewide/statewide_plan_daily.csv"
   statewide_plan_comparison_csv: "data/processed/statewide/statewide_plan_comparison.csv"
+  substation_feeder_preds_csv: "data/processed/substation/feeder_forecast_predictions.csv"
+  substation_feeder_metrics_csv: "data/processed/substation/feeder_forecast_metrics.csv"
+  substation_overload_warnings_csv: "data/processed/substation/feeder_overload_warnings.csv"
 
 statewide:
   # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)
@@ -60,6 +63,19 @@ statewide_plan:
   battery_cost_per_mwh: 1500.0 # ASSUMPTION: INR/MWh
   purchase_cost_per_mwh: 7000.0 # ASSUMPTION: INR/MWh (evening short-term exchange proxy)
   unplanned_shortage_penalty_per_mwh: 25000.0 # ASSUMPTION: INR/MWh penalty for surprise deficits
+
+substation_overload:
+  # Milestone 8: SIMULATED / PLACEHOLDER safe limits until real KSEB feeder ratings arrive.
+  params_assumed: 1
+  warning_threshold_ratio: 0.90 # Flag WARNING when P90 >= 90% of safe limit
+  critical_threshold_ratio: 1.00 # Flag OVERLOAD when P90 >= 100% of safe limit
+  recent_avg_window_days: 14
+  safe_limits_mw:
+    F1_Hospital: 3.8
+    F2_Residential_North: 4.8
+    F3_Residential_South: 4.5
+    F4_Commercial: 4.2
+    F5_Agri_Mix: 3.2
 
 forecasting:
   # Chronological split fractions (must sum to 1.0); shared with Step 3.
