@@ -1,0 +1,4 @@
+strategy,days,days_actual_over_limit,days_unplanned_shortage,days_announced_shortage,planned_battery_mwh,planned_purchase_mwh,announced_shortage_mwh,unplanned_shortage_mwh,over_committed_mwh,planned_cost_cr,unplanned_penalty_cr,total_cost_cr,is_synthetic,params_assumed
+same_time_last_week,271,57,36,0,55652.5,82235.3,0.0,49872.8,65037.8,65.91,124.68,190.59,0,1
+p50,271,57,40,0,46244.0,63317.3,0.0,36697.8,23536.3,51.26,91.74,143.0,0,1
+p90_cal,271,57,20,0,76822.4,121880.4,0.0,12343.6,88323.6,96.84,30.86,127.7,0,1
