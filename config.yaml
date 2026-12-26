@@ -33,6 +33,8 @@ paths:
   raw_feeder_ratings_csv: "data/raw/substation/feeder_ratings.csv"
   substation_hourly_csv: "data/processed/substation/substation_hourly.csv"
   substation_audit_csv: "data/processed/substation/substation_data_audit.csv"
+  substation_plan_daily_csv: "data/processed/substation/substation_plan_daily.csv"
+  substation_plan_comparison_csv: "data/processed/substation/substation_plan_comparison.csv"
 
 statewide:
   # Target real-data window for Grid-India daily PSP reports (PLAN.md Milestone 2)

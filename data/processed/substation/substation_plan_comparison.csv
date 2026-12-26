@@ -1,0 +1,4 @@
+strategy,days,mae_mw,rmse_mw,bias_mw,wape_pct,days_actual_over_limit,days_unplanned_shortage,days_announced_cut,planned_battery_mwh,planned_purchase_mwh,announced_cut_mwh,unplanned_shortage_mwh,over_committed_mwh,planned_cost_inr,unplanned_penalty_inr,total_cost_inr,is_synthetic,params_assumed
+sample_last_week,55,0.407,0.47,-0.116,2.13,52,33,0,270.57,0.0,0.0,67.8,38.34,135285.0,3390000.0,3525285.0,1,1
+p50,55,0.37,0.47,-0.292,1.94,52,42,0,225.55,0.0,0.0,84.47,9.98,112773.0,4223500.0,4336272.0,1,1
+p90_cal,55,0.744,0.818,0.722,3.9,52,3,0,495.87,0.0,0.0,2.93,198.77,247935.0,146250.0,394185.0,1,1
