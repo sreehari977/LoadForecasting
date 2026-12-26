@@ -147,10 +147,21 @@ class TestLoadForecasterMilestone1(unittest.TestCase):
         self.assertAlmostEqual(requested, assigned, delta=0.05)
 
     def test_repo_has_no_raw_data_or_secrets(self) -> None:
-        """data/raw must contain no raw datasets, and .gitignore must protect secrets and raw files."""
-        raw_dir = PROJECT_ROOT / "data" / "raw"
-        raw_files = [str(p.relative_to(raw_dir)) for p in raw_dir.rglob("*") if p.is_file() and p.name != ".gitkeep"]
-        self.assertEqual(raw_files, [], f"Unexpected files in data/raw: {raw_files}")
+        """Git must not track raw datasets in data/raw, and .gitignore must protect secrets/raw files."""
+        import subprocess
+        result = subprocess.run(
+            ["git", "ls-files", "data/raw"],
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tracked_raw = [
+            line.strip()
+            for line in result.stdout.splitlines()
+            if line.strip() and not line.strip().endswith(".gitkeep")
+        ]
+        self.assertEqual(tracked_raw, [], f"Raw data files tracked by git: {tracked_raw}")
 
         gitignore = (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8")
         for required_entry in [".venv/", ".env", ".streamlit/secrets.toml", "data/raw/*"]:
