@@ -22,6 +22,10 @@ paths:
   statewide_forecast_metrics_csv: "data/processed/statewide/statewide_forecast_metrics.csv"
   statewide_plan_daily_csv: "data/processed/statewide/statewide_plan_daily.csv"
   statewide_plan_comparison_csv: "data/processed/statewide/statewide_plan_comparison.csv"
+  raw_gridindia_error_csv: "data/raw/grid_india/gridindia_forecast_error_daily.csv"
+  raw_cea_hydro_csv: "data/raw/grid_india/cea_hydro_daily.csv"
+  kerala_hydro_context_csv: "data/processed/statewide/kerala_hydro_context.csv"
+  gridindia_error_benchmark_csv: "data/processed/statewide/gridindia_error_benchmark.csv"
   substation_feeder_preds_csv: "data/processed/substation/feeder_forecast_predictions.csv"
   substation_feeder_metrics_csv: "data/processed/substation/feeder_forecast_metrics.csv"
   substation_overload_warnings_csv: "data/processed/substation/feeder_overload_warnings.csv"
@@ -53,16 +57,19 @@ statewide:
   recent_avg_window_days: 14
 
 statewide_plan:
-  # Milestone 6 & 7: ALL values below are ILLUSTRATIVE ASSUMPTIONS (not KSEB-verified tariffs/limits).
-  # Replace with sourced KSEB/SERC/IEX figures when available.
+  # Milestone 6 & 7: Sourced real Kerala parameters + scenario/literature estimates.
+  # Sourced: BESS (Mylatty 125 MW + Mulleria 15 MW), KSERC Mylatty tariff (Rs 4.41L/MW/mo
+  # -> ~Rs 3,675/MWh at 4h/day x 30d), DEEP peak tenders (120-500 MW), IEX/CERC evening cap
+  # (Rs 8k-10k/MWh). Still scenario/literature estimates: supply_limit_mw & VoLL (Rs 80k/MWh).
   params_assumed: 1
-  supply_limit_mw: 5200.0 # ASSUMPTION: regular statewide evening supply ceiling (MW)
-  battery_max_mw: 200.0 # ASSUMPTION: fast storage/peaking buffer (MW)
-  max_purchase_mw: 1200.0 # ASSUMPTION: short-term market purchase headroom (MW)
-  peak_hours_per_day: 5.0 # Illustrative 6-11 pm evening peak duration for MWh/cost estimates
-  battery_cost_per_mwh: 1500.0 # ASSUMPTION: INR/MWh
-  purchase_cost_per_mwh: 7000.0 # ASSUMPTION: INR/MWh (evening short-term exchange proxy)
-  unplanned_shortage_penalty_per_mwh: 25000.0 # ASSUMPTION: INR/MWh penalty for surprise deficits
+  params_note: "Sourced BESS/tariff/DEEP/IEX; scenario supply_limit_mw and literature VoLL"
+  supply_limit_mw: 5200.0 # SCENARIO ceiling (in-state ~4,410 MW + CGS ~1,200-1,400 MW varies daily)
+  battery_max_mw: 140.0 # SOURCED: Mylatty (125 MW) + Mulleria (15 MW), 4-hr BESS pipeline
+  max_purchase_mw: 500.0 # SOURCED: upper end of KSEB DEEP e-bidding peak blocks (120-500 MW)
+  peak_hours_per_day: 4.0 # Matches 4-hour BESS rating (conservative MWh estimate)
+  battery_cost_per_mwh: 3675.0 # SOURCED: KSERC Mylatty tariff (Rs 4.41L/MW/mo / 30d / 4h)
+  purchase_cost_per_mwh: 9000.0 # SOURCED range: KSEB evening DEEP/IEX Rs 8k-10k/MWh (CERC cap 10k)
+  unplanned_shortage_penalty_per_mwh: 80000.0 # ESTIMATE: Indian VoLL literature (~Rs 80/kWh)
 
 substation_overload:
   # Milestone 8: SIMULATED / PLACEHOLDER safe limits until real KSEB feeder ratings arrive.
